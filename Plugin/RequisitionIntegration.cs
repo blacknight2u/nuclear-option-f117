@@ -100,30 +100,19 @@ namespace Blacknight2u.F117Nighthawk
 
         private static bool TryGetF117Definition(out AircraftDefinition definition)
         {
-            if (f117Definition != null)
-            {
-                definition = f117Definition;
-                return true;
-            }
-
-            UnitDefinition registered;
-            if (Encyclopedia.Lookup.TryGetValue(Plugin.AircraftKey, out registered))
-                f117Definition = registered as AircraftDefinition;
-            if (f117Definition == null)
-            {
-                f117Definition = Resources.FindObjectsOfTypeAll<AircraftDefinition>()
-                    .FirstOrDefault(candidate => candidate != null &&
-                        string.Equals(candidate.jsonKey, Plugin.AircraftKey,
-                            StringComparison.Ordinal));
-            }
-
-            definition = f117Definition;
-            if (definition == null && !warnedMissingDefinition)
-            {
-                warnedMissingDefinition = true;
-                Plugin.Log.LogWarning("F-117 requisition integration could not find its aircraft definition.");
-            }
-            return definition != null;
+            definition = null;
+            if (Encyclopedia.Lookup == null ||
+                !Encyclopedia.Lookup.TryGetValue(Plugin.AircraftKey, out var registered) ||
+                !(registered is AircraftDefinition aircraft)) return false;
+            var index = ((INetworkDefinition)aircraft).LookupIndex;
+            var encyclopedia = Encyclopedia.i;
+            if (!index.HasValue || encyclopedia == null || encyclopedia.IndexLookup == null ||
+                index.Value < 0 || index.Value >= encyclopedia.IndexLookup.Count ||
+                !ReferenceEquals(encyclopedia.IndexLookup[index.Value], aircraft)) return false;
+            // Supply is serialized immediately. A resource-loaded prefab alone is
+            // insufficient: it must be the canonical network-indexed definition.
+            definition = aircraft;
+            return true;
         }
 
         private static IEnumerable<AircraftDefinition> FindProductionPeers()
