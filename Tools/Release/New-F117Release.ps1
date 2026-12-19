@@ -24,8 +24,12 @@ if ($receipt.validationKind -eq 'published-bundle-compatibility') {
     if ($receipt.pluginSha256 -ne $dllHash -or $receipt.bundleChecks.result -ne 'PASS' -or
         $receipt.bundleChecks.bundleSha256 -ne $bundleHash -or
         $receipt.bundleChecks.gameAssemblySha256 -ne $receipt.gameAssemblySha256 -or
-        $receipt.changedObjects.Count -ne 1 -or $receipt.changedObjects[0] -ne 'patch_manifest.modVersion') {
+        $receipt.changedObjects[0] -ne 'patch_manifest.modVersion' -or
+        @($receipt.changedObjects | Where-Object { $_ -notin 'patch_manifest.modVersion', 'patch_manifest.gameVersion' }).Count) {
         throw 'Compatibility receipt does not match this plugin and bundle.'
+    }
+    if ($receipt.manifestGameVersion -and $receipt.manifestGameVersion -ne $metadata.artifact.gameVersion) {
+        throw 'The bundle and package metadata name different game versions.'
     }
 }
 $metadata.artifact.hash = 'sha256:' + $dllHash

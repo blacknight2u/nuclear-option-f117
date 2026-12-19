@@ -29,8 +29,7 @@ internal static class ApproachControlChecks
         copy.transform.localPosition = Vector3.zero;
         copy.transform.localRotation = Quaternion.identity;
         var aircraft = copy.GetComponent<Aircraft>();
-        var body = copy.GetComponent<Rigidbody>();
-        body.isKinematic = false;
+        var body = FixtureBody.Create("F117ApproachFixtureBody");
         aircraft.SetRB(body);
         var filter = copy.GetComponentInChildren<ControlsFilter>(true);
         Set(aircraft, "controlsFilter", filter);
@@ -51,7 +50,7 @@ internal static class ApproachControlChecks
             aircraft.radarAlt = 50f;
             aircraft.gearDeployed = gear;
             aircraft.gearState = gear ? LandingGear.GearState.LockedExtended : LandingGear.GearState.LockedRetracted;
-            body.velocity = new Vector3(0f, -Mathf.Sin(alpha * Mathf.Deg2Rad), Mathf.Cos(alpha * Mathf.Deg2Rad)) * speed;
+            FixtureBody.SetVelocity(body, new Vector3(0f, -Mathf.Sin(alpha * Mathf.Deg2Rad), Mathf.Cos(alpha * Mathf.Deg2Rad)) * speed);
             float originalG = (float)Get(fbw, "gLimitPositive");
             float originalRoll = (float)Get(fbw, "rollTightness");
             var output = new Output();
@@ -127,5 +126,6 @@ internal static class ApproachControlChecks
         Near(unrelated.PitchRate, 8.993146f, "unrelated aircraft pitch changed");
         Near(unrelated.Roll, .56875f, "unrelated aircraft roll changed");
         lines.Add("PASS approach control: settings restored after every call/exception; stronger settings retained; per-controller isolation; other aircraft unaffected");
+        FixtureBody.Release(body);
     }
 }

@@ -159,16 +159,26 @@ namespace Blacknight2u.F117Nighthawk
     [HarmonyPatch]
     internal static class F117FactoryProductionPatch
     {
+        // Nuclear Option 0.35 replaced the per-unit ProduceUnit call with a once-per-second
+        // Produce tick that records lastProductionTime only when a unit is delivered.
         private static MethodBase TargetMethod()
         {
-            return AccessTools.Method(typeof(Factory), "ProduceUnit");
+            return AccessTools.Method(typeof(Factory), "Produce")
+                ?? throw new MissingMethodException("Factory.Produce");
+        }
+
+        [HarmonyPrefix]
+        private static void Prefix(Factory __instance, out float __state)
+        {
+            __state = __instance.lastProductionTime;
         }
 
         [HarmonyPostfix]
         [HarmonyPriority(Priority.Last)]
-        private static void Postfix(Factory __instance)
+        private static void Postfix(Factory __instance, float __state)
         {
-            F117RequisitionIntegration.MirrorFactoryProduction(__instance);
+            if (__instance.lastProductionTime != __state)
+                F117RequisitionIntegration.MirrorFactoryProduction(__instance);
         }
     }
 }

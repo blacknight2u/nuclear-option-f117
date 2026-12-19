@@ -30,6 +30,6 @@ $schema = Join-Path $buildDir 'game-schema.json'
 & (Join-Path $root 'Tools\Audits\Export-GameSchema.ps1') -GameDir $GameDir -OutputPath $schema
 $bundle = Join-Path $buildDir 'blacknight2u.f117a.nighthawk.nobp'
 & $workspace.python (Join-Path $root 'Tools\Release\new_compatibility_bundle.py') `
-    $workspace.dependencies.publishedBaseline $schema $report $bundle --version $version
+    $workspace.dependencies.publishedBaseline $schema $report $bundle --version $version --game-version $lock.gameVersion
 if ($LASTEXITCODE) { throw 'Bundle compatibility verification failed.' }
 & (Join-Path $root 'Tools\Release\New-F117Release.ps1') -BundlePath $bundle

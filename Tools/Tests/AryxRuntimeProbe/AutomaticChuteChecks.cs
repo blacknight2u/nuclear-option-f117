@@ -23,11 +23,11 @@ internal static class AutomaticChuteChecks
         copy.transform.localPosition = Vector3.zero;
         copy.transform.localRotation = Quaternion.identity;
         var aircraft = copy.GetComponent<Aircraft>();
-        var body = copy.GetComponent<Rigidbody>();
-        body.isKinematic = false;
         var type = AccessTools.TypeByName("Blacknight2u.F117Nighthawk.F117RuntimeController");
         var controller = copy.GetComponent(type) ?? copy.AddComponent(type);
         AccessTools.Method(type, "Initialize").Invoke(controller, new object[] { aircraft });
+        var body = FixtureBody.Create("F117ChuteFixtureBody");
+        Set(controller, "body", body);
         Require((bool)Get(controller, "chuteAvailable"), "real prefab chute geometry was unavailable");
         Set(controller, "cockpitDisplayBound", true);
         var nose = (LandingGear)Get(controller, "noseGear");
@@ -44,7 +44,7 @@ internal static class AutomaticChuteChecks
             Set(controller, "airborneEvidenceTime", 0f);
             aircraft.gearState = LandingGear.GearState.LockedExtended;
             aircraft.radarAlt = 0f;
-            body.velocity = Vector3.forward * 72f;
+            FixtureBody.SetVelocity(body, Vector3.forward * 72f);
             foreach (var gear in gears) Set(gear, "compressionDistance", .05f);
         };
 
@@ -62,12 +62,12 @@ internal static class AutomaticChuteChecks
         Set(nose, "compressionDistance", .05f);
         step();
         Require(deployed(), "valid touchdown failed to deploy without a brake command");
-        body.velocity = Vector3.forward * 10f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 10f);
         step();
         Require(!deployed() && (bool)Get(controller, "spent"), "low-speed jettison failed");
         aircraft.radarAlt = 20f;
         foreach (var gear in gears) Set(gear, "compressionDistance", 0f);
-        body.velocity = Vector3.forward * 72f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 72f);
         step();
         aircraft.radarAlt = 0f;
         foreach (var gear in gears) Set(gear, "compressionDistance", .05f);
@@ -77,24 +77,24 @@ internal static class AutomaticChuteChecks
 
         Action arm = () => { reset(); Set(controller, "wasAirborne", true); };
         arm();
-        body.velocity = Vector3.forward * 115f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 115f);
         step();
         Require(!deployed(), "overspeed touchdown deployed");
-        body.velocity = Vector3.forward * 72f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 72f);
         step();
         Require(deployed(), "armed rollout did not deploy after slowing into range");
         arm();
-        body.velocity = Quaternion.Euler(0f, 20f, 0f) * Vector3.forward * 72f;
+        FixtureBody.SetVelocity(body, Quaternion.Euler(0f, 20f, 0f) * Vector3.forward * 72f);
         step();
         Require(!deployed(), "misaligned touchdown deployed");
-        body.velocity = Vector3.forward * 72f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 72f);
         step();
         Require(deployed(), "armed rollout did not deploy after alignment");
         arm();
-        body.velocity = new Vector3(0f, -7f, 72f);
+        FixtureBody.SetVelocity(body, new Vector3(0f, -7f, 72f));
         step();
         Require(!deployed(), "excessive sink rate deployed");
-        body.velocity = Vector3.forward * 72f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 72f);
         step();
         Require(deployed(), "settled touchdown did not deploy");
         arm();
@@ -106,7 +106,7 @@ internal static class AutomaticChuteChecks
         step();
         Require(!deployed(), "retracted gear deployed");
         arm();
-        body.velocity = Vector3.forward * 24f;
+        FixtureBody.SetVelocity(body, Vector3.forward * 24f);
         step();
         Require(!deployed(), "below-minimum touchdown speed armed deployment");
         arm();
@@ -121,6 +121,7 @@ internal static class AutomaticChuteChecks
         step();
         Require(deployed(), "confirmed nose-gear break lost touchdown evidence");
         lines.Add("PASS automatic chute: damaged-gear touchdown fallback retained");
+        FixtureBody.Release(body);
         // Leave the fixture inactive until the isolated test process exits.
     }
 }

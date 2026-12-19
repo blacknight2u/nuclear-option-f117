@@ -67,7 +67,7 @@ second takeoff. A fresh aircraft has a fresh chute.
 
 ## Install
 
-Requires **Nuclear Option 0.34.6**, **BepInEx 5**, and **Blueprinter 2.1.1**.
+Requires **Nuclear Option 0.35.2**, **BepInEx 5**, and **Blueprinter 2.2.1**.
 Install and enable **F-117A Nighthawk** through NOMM; Blueprinter is listed as its
 dependency. Restart the game after updating. Aryx Weaponry Pack is optional and
 must be installed separately.
@@ -77,12 +77,21 @@ weapon-pack versions. This update has not been validated in a multiplayer sessio
 
 ## Tested status
 
-The release uses the flight code tested locally in v0.6.3. Game loading, 25% spawn
-fuel, takeoffs and runway landings were observed on Nuclear Option 0.34.6.
-Automated runtime checks cover loadouts with and without Aryx, bay fit, rearming,
-weapon rail clearance, approach-controller transitions and the chute's deployment
-gates. The low-speed approach tune still needs targeted flight evaluation;
-multiplayer and comparative weapon effectiveness remain unverified.
+Version 0.7.0 adapts the aircraft to Nuclear Option 0.35, which moved the game to
+Unity 6. It was checked on a local dedicated server only, with AI pilots. There
+the aircraft loads and flies without errors, every base preset mounts and
+releases through the bay doors, factory deliveries add airframes, and the three
+finishes draw without shader errors. Automated runtime checks cover loadouts with
+and without Aryx, bay fit, rearming, weapon rail clearance, approach-controller
+transitions and the chute's deployment gates.
+
+No player has flown this version on 0.35. The cockpit displays, hangar screens,
+takeoff and landing, and multiplayer with clients are unverified. Engine sound
+now uses the game's FS-12 sound set and has not been checked by ear.
+
+Aryx Weaponry Pack 1.1.1 predates 0.35. Its F-117 presets mounted and fired in
+these checks, but Blueprinter reports the pack as outdated and the pack logs an
+error of its own when a laser designator is removed.
 
 ## License
 

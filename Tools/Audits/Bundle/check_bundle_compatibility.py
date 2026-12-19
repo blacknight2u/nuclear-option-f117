@@ -7,12 +7,48 @@ import argparse
 import hashlib
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 import UnityPy
 
+# Members that Nuclear Option 0.35 removed and the published 0.34 aircraft bundle still
+# serializes. Unity drops the stale values on load and Plugin/BundleMigration.cs rebuilds
+# what they described. Array indexes read "[n]". The counts are exact: a member the
+# plugin does not migrate, or a different number of them, still fails.
+PLUGIN_MIGRATED_MEMBERS = {
+    # Loadouts: rebuilt as 0.35 mounts from the same weapon references.
+    "Missing serialized field: AircraftParameters.loadouts": 1,
+    "Missing patch member: AircraftParameters.loadouts[n] (loadouts[n].weapons[n])": 57,
+    "Missing patch member: NuclearOption.SavedMission.Loadout.weapons[n] "
+    "(StandardLoadouts[n].loadout.weapons[n])": 57,
+    # Engine sound: rewired to the 0.35 spool, intake and airflow sources.
+    "Missing serialized field: Turbojet.turbineAudio": 2,
+    "Missing serialized field: Turbojet.turbineMaxPitch": 2,
+    "Missing serialized field: JetNozzle.thrustAudio": 2,
+    "Missing serialized field: JetNozzle.thrustMaxVolume": 2,
+    # Autopilot: carried over as the 0.35 bank limit.
+    "Missing serialized field: AutopilotPlane.preventInvertedFlight": 1,
+    # Had no effect on 0.34 (a limiter the game never read, empty controller
+    # references); there is nothing to carry over.
+    "Missing serialized field: AutopilotPlane.aoaLimiter": 1,
+    "Missing serialized field: Aircraft.relaxedStabilityController": 1,
+    "Missing serialized field: Pilot.relaxedStabilityController": 1,
+}
+# What an audited plugin must contain before those members are accepted.
+PLUGIN_MIGRATION_PATCH_TARGET = "Blueprinter.MemberPathSetter.TryApply"
+PLUGIN_MIGRATION_FIELDS = ("Turbojet.turbineSpoolAudio", "Aircraft.useDirectionalAudio",
+                           "AutopilotPlane.bankLimit")
 
-def audit(bundle_path, schema_path):
+
+def plugin_migrates(plugin_report):
+    """True if a Test-GameCompatibility.ps1 report shows the 0.35 bundle migration."""
+    targets = {patch["target"] for patch in plugin_report.get("patches", [])}
+    fields = {f"{item['type']}.{item['field']}" for item in plugin_report.get("reflectedFields", [])}
+    return PLUGIN_MIGRATION_PATCH_TARGET in targets and fields.issuperset(PLUGIN_MIGRATION_FIELDS)
+
+
+def audit(bundle_path, schema_path, plugin_migrated=False):
     schema = json.loads(Path(schema_path).read_text(encoding="utf-8-sig"))
     types = schema["types"]
     env = UnityPy.load(str(bundle_path))
@@ -75,7 +111,7 @@ def audit(bundle_path, schema_path):
                 path_checks += 1
                 type_name = qualified(value.get("componentType") or value.get("asset", {}).get("type", ""))
                 path = value["memberPath"]
-                # Blueprinter 2.1.1 PatchRunner strips this selector before
+                # Blueprinter's PatchRunner strips this selector before
                 # setting AudioSource.outputAudioMixerGroup.
                 if path.startswith("outputAudioMixerGroup::"):
                     path, group = path.split("::", 1)
@@ -105,6 +141,15 @@ def audit(bundle_path, schema_path):
                     visit(item)
 
     visit(manifest)
+    migrated = {}
+    if plugin_migrated:
+        def generic(failure):
+            return re.sub(r"\[\d+\]", "[n]", failure)
+
+        counts = Counter(generic(failure) for failure in failures)
+        migrated = {key: count for key, count in sorted(counts.items())
+                    if PLUGIN_MIGRATED_MEMBERS.get(key) == count}
+        failures = [failure for failure in failures if generic(failure) not in migrated]
     with open(bundle_path, "rb") as stream:
         bundle_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
@@ -117,6 +162,7 @@ def audit(bundle_path, schema_path):
         "scriptTypes": len(scripts),
         "serializedFieldChecks": field_checks,
         "patchMemberPathChecks": path_checks,
+        "pluginMigratedMembers": migrated,
         "failures": failures,
     }
 
@@ -126,8 +172,13 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("schema", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--plugin-report", type=Path,
+                        help="Test-GameCompatibility.ps1 report of the plugin the bundle ships with; "
+                             "accepts the removed members that plugin migrates at runtime")
     args = parser.parse_args()
-    report = audit(args.bundle, args.schema)
+    plugin_migrated = bool(args.plugin_report) and plugin_migrates(
+        json.loads(args.plugin_report.read_text(encoding="utf-8-sig")))
+    report = audit(args.bundle, args.schema, plugin_migrated)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))

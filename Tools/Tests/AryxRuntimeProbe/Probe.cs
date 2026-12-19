@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using BepInEx;
 using HarmonyLib;
+using NuclearOption.SavedMission;
 using UnityEngine;
 
 // Install only in an isolated game copy. The probe creates inactive test rigs,
@@ -70,6 +71,7 @@ public sealed class Probe : BaseUnityPlugin
         Require(integration != null, "New F117 integration was not loaded");
         var definition = (AircraftDefinition)Encyclopedia.Lookup["blacknight2u_F117A_Nighthawk"];
         var original = definition.unitPrefab.GetComponent<Aircraft>();
+        lines.Add(FixtureBody.DescribeInactiveBodies());
         ApproachControlChecks.Run(original, lines);
         AutomaticChuteChecks.Run(original, lines);
         var sets = original.weaponManager.hardpointSets;
@@ -85,10 +87,11 @@ public sealed class Probe : BaseUnityPlugin
         Require(Mathf.Approximately(parameters.DefaultFuelLevel, .25f), "Default fuel is not 25%");
         Require(parameters.StandardLoadouts.Length == (pack ? 29 : 19), "Wrong preset count: " + parameters.StandardLoadouts.Length);
         int[] optionCounts = sets.Select(set => set.weaponOptions.Count).ToArray();
-        int loadoutCount = parameters.loadouts.Count;
+        int defaultMountCount = parameters.DefaultPlayerLoadout.mounts.Count;
+        Require(defaultMountCount == sets.Length, "Default loadout does not cover every station");
         var indexSnapshot = Encyclopedia.WeaponLookup.ToDictionary(pair => pair.Key, pair => ((INetworkDefinition)pair.Value).LookupIndex);
         AccessTools.Method(integration, "Register").Invoke(null, null);
-        Require(parameters.StandardLoadouts.Length == (pack ? 29 : 19) && parameters.loadouts.Count == loadoutCount,
+        Require(parameters.StandardLoadouts.Length == (pack ? 29 : 19) && parameters.DefaultPlayerLoadout.mounts.Count == defaultMountCount,
             "Repeated registration duplicated presets");
         Require(sets.Select(set => set.weaponOptions.Count).SequenceEqual(optionCounts), "Repeated registration duplicated mounts");
         Require(indexSnapshot.All(pair => ((INetworkDefinition)Encyclopedia.WeaponLookup[pair.Key]).LookupIndex == pair.Value),
@@ -96,16 +99,16 @@ public sealed class Probe : BaseUnityPlugin
         foreach (var preset in parameters.StandardLoadouts)
         {
             Require(Mathf.Approximately(preset.FuelRatio, .25f), "Preset fuel is not 25%: " + preset.Name);
-            Require(preset.loadout.weapons.Count == sets.Length, "Wrong preset station count");
+            Require(preset.loadout.mounts.Count == sets.Length, "Wrong preset station count");
             for (int i = 0; i < sets.Length; i++)
             {
-                WeaponMount mount = preset.loadout.weapons[i];
+                WeaponMount mount = preset.loadout.mounts[i].WeaponMount;
                 if (mount == null) continue;
                 Require(sets[i].weaponOptions.Contains(mount), "Preset weapon unavailable at station " + i);
                 Require(Encyclopedia.WeaponLookup[mount.jsonKey] == mount && ((INetworkDefinition)mount).LookupIndex.HasValue,
                     "Preset cannot resolve its original weapon identity");
             }
-            Require(preset.loadout.weapons.Any(m => m != null && m.jsonKey == "JammingPod1"), "Preset lost fixed jammer");
+            Require(preset.loadout.mounts.Any(m => m.WeaponMount != null && m.WeaponMount.jsonKey == "JammingPod1"), "Preset lost fixed jammer");
         }
         lines.Add("PASS presets, original registry identities, fixed jammer and idempotent registration");
         lines.Add("PASS 25% default fuel and all " + parameters.StandardLoadouts.Length + " preset fuel levels");
@@ -159,7 +162,7 @@ public sealed class Probe : BaseUnityPlugin
         var door = doorObject.AddComponent<BayDoor>();
         var hardpoint = new Hardpoint { transform = socket, part = part, bayDoors = new[] { door }, doorOpenDuration = 1.2f,
             BuiltInWeapons = new Weapon[0], BuiltInTurrets = new Turret[0], HardpointIndex = -1 };
-        GameObject instance = hardpoint.SpawnMount(aircraft, mount);
+        GameObject instance = hardpoint.SpawnMount(aircraft, new Loadout.Mount(mount), null);
         Require(instance != null, "Native SpawnMount returned null");
         var stores = instance.GetComponentsInChildren<MountedMissile>(true);
         Require(stores.Length == mount.ammo, "Wrong spawned store count");

@@ -92,14 +92,12 @@ namespace Blacknight2u.F117Nighthawk
                     !available.TryGetValue(preset[2], out WeaponMount rightMount) ||
                     standards.Any(standard => standard != null && standard.Name == preset[0]))
                     continue;
-                var loadout = new Loadout { weapons = Enumerable.Repeat<WeaponMount>(null, sets.Length).ToList() };
-                loadout.weapons[left] = leftMount;
-                loadout.weapons[right] = rightMount;
-                loadout.weapons[jammer] = fixedJammer;
-                standards.Add(new StandardLoadout { Name = preset[0], FuelRatio = Plugin.DefaultFuelRatio, loadout = loadout });
-                if (parameters.loadouts == null)
-                    parameters.loadouts = new List<Loadout>();
-                parameters.loadouts.Add(loadout);
+                // One mount per hardpoint set, as the native weapon manager requires.
+                List<Loadout.Mount> mounts = Enumerable.Repeat(Loadout.Mount.Empty, sets.Length).ToList();
+                mounts[left] = Loadout.Mount.FromWeaponMountSafe(leftMount);
+                mounts[right] = Loadout.Mount.FromWeaponMountSafe(rightMount);
+                mounts[jammer] = Loadout.Mount.FromWeaponMountSafe(fixedJammer);
+                standards.Add(new StandardLoadout { Name = preset[0], FuelRatio = Plugin.DefaultFuelRatio, loadout = new Loadout(mounts) });
                 added++;
             }
             parameters.StandardLoadouts = standards.ToArray();
@@ -188,9 +186,9 @@ namespace Blacknight2u.F117Nighthawk
     [HarmonyPatch(typeof(Hardpoint), nameof(Hardpoint.SpawnMount))]
     internal static class F117AryxMountPositionPatch
     {
-        private static void Postfix(Hardpoint __instance, Aircraft __0, WeaponMount __1, GameObject __result)
+        private static void Postfix(Hardpoint __instance, Aircraft __0, Loadout.Mount __1, GameObject __result)
         {
-            AryxWeaponIntegration.PositionMount(__result, __0, __instance, __1);
+            AryxWeaponIntegration.PositionMount(__result, __0, __instance, __1.WeaponMount);
         }
     }
 }

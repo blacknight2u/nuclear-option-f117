@@ -15,13 +15,13 @@ using UnityEngine.Rendering;
 namespace Blacknight2u.F117Nighthawk
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-    [BepInDependency("com.nikkorap.blueprinter", "2.1.1")]
+    [BepInDependency("com.nikkorap.blueprinter", "2.2.1")]
     [BepInProcess("NuclearOption.exe")]
     public sealed class Plugin : BaseUnityPlugin
     {
         public const string PluginGuid = "blacknight2u.f117a.nighthawk";
         public const string PluginName = "F-117A Nighthawk";
-        public const string PluginVersion = "0.6.4";
+        public const string PluginVersion = "0.7.0";
         internal const float DefaultFuelRatio = 0.25f;
         internal const string AircraftKey = "blacknight2u_F117A_Nighthawk";
         internal const string FixedJammerHardpointName = "JammingPod1";
@@ -561,9 +561,11 @@ namespace Blacknight2u.F117Nighthawk
                 }
                 return;
             }
-            while (loadout.weapons.Count <= jammerSetIndex)
-                loadout.weapons.Add(null);
-            loadout.weapons[jammerSetIndex] = jammer;
+            List<Loadout.Mount> mounts = loadout.mounts;
+            while (mounts.Count <= jammerSetIndex)
+                mounts.Add(Loadout.Mount.Empty);
+            if (mounts[jammerSetIndex].WeaponMount != jammer)
+                mounts[jammerSetIndex] = new Loadout.Mount(jammer);
         }
 
         internal static void ConcealInstalledJammer(Aircraft aircraft)
@@ -666,7 +668,35 @@ namespace Blacknight2u.F117Nighthawk
                 Log.LogInfo("F-117 registered stock-disabled weapon mount '" +
                     (key ?? mount.name) + "' at network definition index " + index + ".");
             }
+
+            // After every mount, so the mount indices above keep their positions.
+            foreach (WeaponMount mount in mounts)
+                RegisterWeaponDefinition(encyclopedia, mount);
             return true;
+        }
+
+        // A launched weapon is a networked unit. The host's mission statistics write its
+        // definition by registry index on every sync, and throw for one the registry
+        // does not list, as the stock registry does not list the ARAD-45 missile.
+        private static void RegisterWeaponDefinition(Encyclopedia encyclopedia, WeaponMount mount)
+        {
+            GameObject weaponPrefab = mount.info == null ? null : mount.info.weaponPrefab;
+            Unit weapon = weaponPrefab == null ? null : weaponPrefab.GetComponent<Unit>();
+            UnitDefinition definition = weapon == null ? null : weapon.definition;
+            if (definition == null || encyclopedia.IndexLookup.Contains(definition))
+                return;
+
+            string key = definition.jsonKey;
+            if (!string.IsNullOrWhiteSpace(key) && Encyclopedia.Lookup != null &&
+                !Encyclopedia.Lookup.ContainsKey(key))
+                Encyclopedia.Lookup.Add(key, definition);
+
+            int index = encyclopedia.IndexLookup.Count;
+            encyclopedia.IndexLookup.Add(definition);
+            ((INetworkDefinition)definition).LookupIndex = index;
+            Log.LogInfo("F-117 registered the weapon definition '" + (key ?? definition.name) +
+                "' of mount '" + (mount.jsonKey ?? mount.name) + "' at network definition index " +
+                index + ".");
         }
 
         internal static bool IsF117InternalWeaponSet(HardpointSet set)
@@ -1858,11 +1888,13 @@ namespace Blacknight2u.F117Nighthawk
     [HarmonyPatch(typeof(WeaponChecker), nameof(WeaponChecker.VetWeapon))]
     internal static class F117DisabledWeaponValidationPatch
     {
+        // Mirrors the native 0.35 VetWeapon checks and resource accounting; only the
+        // stock "disabled" flag is not applied to the two unlocked internal mounts.
         [HarmonyPrefix]
-        private static bool Prefix(ref float budget, WeaponMount requestedMount,
-            HardpointSet hardpointSet, Loadout requestedLoadout, Player player,
-            FactionHQ hq, Airbase airbase, ref string failReason, ref int failCost,
-            ref bool __result)
+        private static bool Prefix(ref WeaponChecker.LoadoutResources resources,
+            WeaponMount requestedMount, HardpointSet hardpointSet, Loadout requestedLoadout,
+            Player player, FactionHQ hq, Airbase airbase, ref string failReason,
+            ref int failCost, ref bool __result)
         {
             if (!Plugin.IsF117InternalWeaponSet(hardpointSet) ||
                 !Plugin.IsF117UnlockedStockMount(requestedMount))
@@ -1878,12 +1910,19 @@ namespace Blacknight2u.F117Nighthawk
             if (!WeaponChecker.MountAllowedHardpoint(requestedMount, hardpointSet))
                 return Fail("Mount is not in hardpointSet's options", ref failReason, ref failCost,
                     ref __result, 5);
-            if (!WeaponChecker.MountAllowedCost(requestedMount, hardpointSet, ref budget))
+            float mountCost = WeaponChecker.GetMountCost(requestedMount, hardpointSet);
+            if (mountCost > resources.Budget)
                 return Fail("Mount exceeds player budget", ref failReason, ref failCost, ref __result);
             if (!WeaponChecker.MountAllowedNuclear(requestedMount, hardpointSet, airbase, player, hq))
                 return Fail("Mount fails nuclear restrictions or warhead supply", ref failReason,
                     ref failCost, ref __result);
+            int mountWarheads = WeaponChecker.GetMountWarheads(requestedMount, hardpointSet);
+            if (mountWarheads > resources.Warheads)
+                return Fail("Mount exceeds warheads left at airbase", ref failReason, ref failCost,
+                    ref __result);
 
+            resources.Budget -= mountCost;
+            resources.Warheads -= mountWarheads;
             failReason = null;
             failCost = 0;
             __result = true;
@@ -1897,6 +1936,36 @@ namespace Blacknight2u.F117Nighthawk
             failReason = reason;
             failCost = cost;
             result = false;
+            return false;
+        }
+    }
+
+    // Nuclear Option 0.35 applies the stock "disabled" flag a second time when the
+    // weapon manager spawns a vetted loadout, which would leave the bay empty.
+    [HarmonyPatch]
+    internal static class F117DisabledWeaponSpawnPatch
+    {
+        private static MethodBase TargetMethod()
+        {
+            return AccessTools.Method(typeof(WeaponManager), "LoadHardpointSet")
+                ?? throw new MissingMethodException("WeaponManager.LoadHardpointSet");
+        }
+
+        [HarmonyPrefix]
+        private static bool Prefix(HardpointSet hardpointSet, Loadout.Mount mount, Aircraft ___aircraft)
+        {
+            if (___aircraft == null || mount.MountType != MountType.Weapon ||
+                !Plugin.IsF117InternalWeaponSet(hardpointSet) ||
+                !Plugin.IsF117UnlockedStockMount(mount.WeaponMount))
+                return true;
+
+            // A faction restriction still applies; the game then clears the station.
+            FactionHQ hq = ___aircraft.NetworkHQ;
+            if (hq != null && hq.restrictedWeapons != null &&
+                hq.restrictedWeapons.Contains(mount.WeaponMount.name))
+                return true;
+
+            hardpointSet.SpawnMounts(___aircraft, mount);
             return false;
         }
     }
@@ -2241,13 +2310,20 @@ namespace Blacknight2u.F117Nighthawk
         private static readonly FieldInfo OpenAmount =
             AccessTools.Field(typeof(BayDoor), "openAmount");
 
+        // Nuclear Option 0.35 animates bay doors in FixedUpdate.
         private static MethodBase TargetMethod()
         {
-            return AccessTools.Method(typeof(BayDoor), "Update");
+            return AccessTools.Method(typeof(BayDoor), "FixedUpdate")
+                ?? throw new MissingMethodException("BayDoor.FixedUpdate");
         }
 
         [HarmonyPostfix]
         private static void Postfix(BayDoor __instance)
+        {
+            Articulate(__instance);
+        }
+
+        internal static void Articulate(BayDoor __instance)
         {
             Aircraft aircraft = __instance == null ? null : __instance.GetComponentInParent<Aircraft>();
             if (!Plugin.IsF117(aircraft) || OpenAmount == null)
@@ -2259,6 +2335,24 @@ namespace Blacknight2u.F117Nighthawk
                 __instance.GetComponent<F117BayDoorArticulation>() ??
                 __instance.gameObject.AddComponent<F117BayDoorArticulation>();
             articulation.Apply(amount);
+        }
+    }
+
+    // Nuclear Option 0.35 can also snap a bay door open or closed without animating
+    // it (the loadout view), which no FixedUpdate follows.
+    [HarmonyPatch]
+    internal static class F117BayDoorInstantArticulationPatch
+    {
+        private static MethodBase TargetMethod()
+        {
+            return AccessTools.Method(typeof(BayDoor), "SetOpenInstant")
+                ?? throw new MissingMethodException("BayDoor.SetOpenInstant");
+        }
+
+        [HarmonyPostfix]
+        private static void Postfix(BayDoor __instance)
+        {
+            F117BayDoorArticulationPatch.Articulate(__instance);
         }
     }
 
@@ -2641,7 +2735,7 @@ namespace Blacknight2u.F117Nighthawk
             if (!chuteAvailable || body == null)
                 return;
 
-            float speed = body.velocity.magnitude;
+            float speed = body.linearVelocity.magnitude;
             bool gearLocked = aircraft.gearState == LandingGear.GearState.LockedExtended;
             bool mainGearOnGround = MainGearCarryWeight();
             bool noseOnGround = noseGear != null && noseGear.WeightOnWheel(WheelLoadThreshold);
@@ -2675,7 +2769,7 @@ namespace Blacknight2u.F117Nighthawk
             }
             previousMainGearContact = mainGearOnGround;
 
-            Vector3 groundVelocity = Vector3.ProjectOnPlane(body.velocity, Vector3.up);
+            Vector3 groundVelocity = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up);
             Vector3 groundForward = Vector3.ProjectOnPlane(aircraft.transform.forward, Vector3.up);
             float alignmentAngle = groundVelocity.sqrMagnitude > 1f && groundForward.sqrMagnitude > 0.01f
                 ? Vector3.Angle(groundForward, groundVelocity)
@@ -2688,7 +2782,7 @@ namespace Blacknight2u.F117Nighthawk
             bool landingGearConfigurationValid = gearLocked || brokenGearTouchdown;
             bool validLandingRoll = landingRollArmed && landingGearConfigurationValid &&
                 mainGearSupported && noseGearSupported &&
-                aircraft.radarAlt <= 4f && Mathf.Abs(body.velocity.y) <= MaximumDeploymentSinkRate &&
+                aircraft.radarAlt <= 4f && Mathf.Abs(body.linearVelocity.y) <= MaximumDeploymentSinkRate &&
                 alignmentAngle <= MaximumRunwayAlignmentAngle;
 
             // Deploy automatically once the existing touchdown, contact, alignment
@@ -2747,7 +2841,7 @@ namespace Blacknight2u.F117Nighthawk
             else
                 return;
 
-            float speed = body != null ? body.velocity.magnitude : 0f;
+            float speed = body != null ? body.linearVelocity.magnitude : 0f;
             bool extendedForLanding = aircraft != null &&
                 aircraft.gearState == LandingGear.GearState.LockedExtended;
             bool lowEnoughForTouchdown = aircraft != null && aircraft.radarAlt <= 4f;
@@ -2916,7 +3010,7 @@ namespace Blacknight2u.F117Nighthawk
             if (!chuteAvailable || !deployed)
                 return;
 
-            Vector3 velocity = body.velocity;
+            Vector3 velocity = body.linearVelocity;
             float speedSquared = velocity.sqrMagnitude;
             if (speedSquared < 1f)
                 return;

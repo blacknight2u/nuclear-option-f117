@@ -21,6 +21,8 @@ namespace Blacknight2u.F117Nighthawk
             if (!Plugin.TryRegisterUnlockedStockMounts(__0))
                 Plugin.Log.LogError("F-117 stock-disabled weapon registration failed after " +
                     "Blueprinter loading. ARAD-45 loadouts may not serialize safely.");
+            // Before the optional presets: they are built in the 0.35 layout already.
+            F117BundleMigration.Apply(__0);
             AryxWeaponIntegration.Register();
             ApplyFuelDefaults();
         }

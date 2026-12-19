@@ -1,7 +1,8 @@
 """Version-only repack of the immutable published v0.5.0 aircraft bundle.
 
 Requires UnityPy. Does not run Unity or pretend to rebuild the authored assets.
-The entire bundle must remain byte-identical except the manifest version token.
+The entire bundle must remain byte-identical except the manifest's version fields:
+the mod version and, when requested, the supported game version.
 For geometry, physics, materials or other asset edits use the Unity builder.
 """
 import argparse
@@ -24,6 +25,32 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def add_game_version(bundle, after, game_version):
+    """Add the manifest's gameVersion line without moving any other bundle byte.
+
+    Blueprinter 2.2 lists a bundle that names no game version as outdated. The published
+    manifest is pretty-printed JSON, so the new line takes its room from the indentation
+    of the lines after it and the text keeps its serialized length.
+    """
+    line_end = after + 2
+    if bundle[after:line_end] != b",\n":
+        raise ValueError("Unexpected manifest layout after modVersion; rebuild in Unity")
+    field = f'    "gameVersion": "{game_version}",\n'.encode("ascii")
+    kept = bytearray()
+    owed = len(field)
+    position = line_end
+    while owed:
+        indent_end = position
+        while bundle[indent_end:indent_end + 1] == b" ":
+            indent_end += 1
+        next_line = bundle.index(b"\n", indent_end) + 1
+        dropped = min(owed, indent_end - position)
+        kept += bundle[position + dropped:next_line]
+        owed -= dropped
+        position = next_line
+    return bundle[:line_end] + field + bytes(kept) + bundle[position:]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("published_zip", type=Path)
@@ -31,7 +58,10 @@ def main():
     parser.add_argument("plugin_report", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--game-version", help="Supported game version to record in the manifest")
     args = parser.parse_args()
+    if args.game_version and not re.fullmatch(r"\d+\.\d+(\.\d+)?", args.game_version):
+        raise ValueError("Expected a game version such as 0.35.2")
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version) or tuple(map(int, args.version.split("."))) <= (0, 5, 0):
         raise ValueError("Expected a newer semantic version than 0.5.0")
     if args.output.exists() or Path(str(args.output) + ".validation.json").exists():
@@ -48,6 +78,10 @@ def main():
         raise ValueError("An equal-length, unique manifest version token is required; otherwise rebuild in Unity")
     offset = baseline.index(old)
     revised = baseline[:offset] + new + baseline[offset + len(old):]
+    if args.game_version:
+        revised = add_game_version(revised, offset + len(new), args.game_version)
+    if len(revised) != len(baseline):
+        raise ValueError("Bundle length changed")
     before = UnityPy.load(baseline)
     after = UnityPy.load(revised)
     before_objects = {(o.assets_file.name, o.path_id): o for o in before.objects}
@@ -68,6 +102,10 @@ def main():
         old_manifest = json.loads(old_tree["m_Script"])
         new_manifest = json.loads(new_tree["m_Script"])
         old_manifest["modVersion"] = args.version
+        if args.game_version:
+            if "gameVersion" in old_manifest:
+                raise ValueError("The published manifest already names a game version")
+            old_manifest["gameVersion"] = args.game_version
         if old_manifest != new_manifest:
             raise ValueError("Blueprinter patches/ops changed")
         changed.append(key)
@@ -86,7 +124,8 @@ def main():
     spec = importlib.util.spec_from_file_location("bundle_compatibility", checker_path)
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
-    report = checker.audit(args.output, args.game_schema)
+    # Members the game has since removed pass only with a plugin that migrates them.
+    report = checker.audit(args.output, args.game_schema, checker.plugin_migrates(api_report))
     if report["result"] != "PASS":
         raise ValueError(f"Bundle compatibility failed: {report['failures']}")
     receipt = {
@@ -98,7 +137,8 @@ def main():
         "sourceReleaseSha256": BASELINE_ZIP_SHA256,
         "sourceBundleSha256": BASELINE_BUNDLE_SHA256,
         "unchangedAssetObjects": len(before_objects) - 1,
-        "changedObjects": ["patch_manifest.modVersion"],
+        "changedObjects": ["patch_manifest.modVersion"] + (["patch_manifest.gameVersion"] if args.game_version else []),
+        "manifestGameVersion": args.game_version,
         "pluginSha256": api_report["pluginSha256"],
         "gameAssemblySha256": schema["gameAssemblySha256"],
         "bundleChecks": report,

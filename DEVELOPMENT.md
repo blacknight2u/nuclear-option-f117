@@ -60,10 +60,11 @@ they preserve every published aircraft asset except its manifest version token.
 ## Local requirements
 
 - Blender with Python support
-- Unity `2022.3.62f3`
+- Unity `2022.3.62f3`, the editor that built the published bundle. See the 0.7.0
+  section before rebuilding the bundle for the game's Unity 6.
 - A local Nuclear Option installation
 - A Blueprinter authoring project containing its required game-owned assets
-- A .NET SDK capable of building `net471`
+- A .NET SDK capable of building `netstandard2.1`
 
 Game assemblies and Blueprinter/game-owned prefabs are local build dependencies
 and are not part of this repository.
@@ -140,7 +141,13 @@ When aircraft assets do not change, the immutable published v0.5.0 bundle can
 be reused with `Tools/Release/new_compatibility_bundle.py`. This is a version-only
 repack, not a Unity rebuild. The tool pins the source ZIP and bundle SHA-256,
 requires an equal-length manifest-version replacement, compares every serialized
-object, and refuses changes outside `patch_manifest.modVersion`.
+object, and refuses changes outside the manifest's `modVersion` and `gameVersion`.
+
+`--game-version` adds the manifest's `gameVersion` field. Blueprinter 2.2 lists a
+bundle as outdated at every game start unless that field names the running game's
+major and minor version. The published manifest has no such field, so the tool
+writes the new line into room taken from the indentation of the lines after it.
+The bundle keeps its length and every other object keeps its bytes.
 
 First build the plugin and run `Tools/Audits/Test-GameCompatibility.ps1` with
 `-PluginAssembly`, `-SourceDirectory Plugin`, `-BlueprinterAssembly`, and
@@ -148,11 +155,14 @@ First build the plugin and run `Tools/Audits/Test-GameCompatibility.ps1` with
 `Tools/Audits/Export-GameSchema.ps1 -OutputPath <schema.json>`. Then run:
 
 ```powershell
-python Tools/Release/new_compatibility_bundle.py <published-v0.5.0.zip> <schema.json> <plugin-audit.json> artifacts/Blueprinter/blacknight2u.f117a.nighthawk.nobp --version 0.5.1
+python Tools/Release/new_compatibility_bundle.py <published-v0.5.0.zip> <schema.json> <plugin-audit.json> artifacts/Blueprinter/blacknight2u.f117a.nighthawk.nobp --version 0.5.1 --game-version 0.34.6
 ```
 
 The tool additionally checks serialized script fields and Blueprinter member
-paths against the installed game's schema. Its receipt explicitly records
+paths against the installed game's schema. A member the game has removed since
+the bundle was built fails that check unless the audited plugin rebuilds it at
+runtime. `Tools/Audits/Bundle/check_bundle_compatibility.py` lists the accepted
+members with exact counts and what the plugin report must show. Its receipt explicitly records
 `validationKind: published-bundle-compatibility`, the original release hashes,
 the plugin hash, and the limits of static verification. `New-F117Release.ps1`
 accepts this receipt only for the exact plugin and bundle it identifies.
@@ -236,6 +246,72 @@ structural G limit, lift curves and other aircraft are unchanged. Authoring keep
 the normal-flight values; this runtime-only tune uses the unchanged bundle path.
 The runtime probe checks the actual patched native filter and its restoration,
 gear/assist/speed transitions and AoA behavior. It does not simulate pilot handling.
+
+## Nuclear Option 0.35 (0.7.0)
+
+Nuclear Option 0.35 moved to Unity 6 and removed several serialized members that
+the published bundle still carries. The bundle is unchanged apart from its two
+version fields. `Plugin/BundleMigration.cs` rebuilds the removed data on the loaded
+prefab, and acts only on the 0.34 data it finds:
+
+- **Loadouts.** `Loadout.weapons` became `Loadout.mounts` and
+  `AircraftParameters.loadouts` became `DefaultPlayerLoadout`. A prefix on
+  Blueprinter's `MemberPathSetter.TryApply` takes the bundle's 114 weapon
+  references, which Blueprinter can no longer place. The 57 preset references
+  fill the presets' mounts, the three of 0.34 loadout 1 (the old player default)
+  fill the default loadout, and the other 54 repeated the presets.
+- **Engine sound.** 0.35 replaced `Turbojet.turbineAudio` and
+  `JetNozzle.thrustAudio` with a spool and an intake source per engine and six
+  airflow sources per aircraft, and reads them on every physics step; an aircraft
+  without them throws continuously and produces no thrust. The migration copies
+  the sources and values of the stock FS-12, whose turbine clip the bundle
+  already borrowed. If no stock aircraft has a complete set it keeps the 0.34
+  clips on the simpler non-directional rig.
+- **Autopilot.** `preventInvertedFlight` becomes the equivalent `bankLimit` of 135°.
+
+The runtime patches follow these game changes:
+
+- `WeaponChecker.VetWeapon` keeps the game's new budget and warhead accounting.
+- 0.35 applies the stock `disabled` flag a second time, in
+  `WeaponManager.LoadHardpointSet`, when it spawns a vetted loadout. Without a
+  patch the ARAD-45 and CBO-400 presets spawn with empty bays. Faction
+  restrictions still clear the station.
+- The ARAD-45's missile definition is registered next to its mount. The stock
+  registry lists neither, and the host's mission statistics throw on every
+  network sync after one is launched.
+- Bay-door articulation follows `BayDoor.FixedUpdate` and `SetOpenInstant`;
+  factory mirroring follows `Factory.Produce`.
+
+The plugin targets `netstandard2.1`, as the game's Unity 6 assemblies require.
+
+The full authoring path is not ported. `F117Builder` still writes the 0.34
+loadout and engine-sound members and the authoring project is on Unity
+2022.3. Rebuilding the bundle for 0.35 needs the game's Unity version,
+Blueprinter's current editor package and those builder changes.
+
+Blueprinter rebinds bundle materials to the game's own shaders by name, so the
+Unity 2022.3 shader code in the bundle is not what the game draws with.
+
+Blueprinter 2.2 warns players about any bundle whose manifest names another
+game minor version, and reads a manifest without the field as 0.34.2. The
+compatibility bundle therefore carries `gameVersion` as well as `modVersion`.
+
+Checks run on 0.35.2, all on a dedicated server in an isolated game copy:
+
+- **Static:** the plugin audit and the bundle check. The bundle check accepts
+  the removed members listed above only in their exact counts, and only while
+  the audited plugin contains the migration.
+- **Runtime loading:** `Tools/Tests/Test-AryxRuntime.ps1` on the release ZIP,
+  with and without Aryx 1.1.1. Unity 6 discards a velocity assigned to an
+  inactive rigidbody, so the probe's fixtures carry velocities on an active
+  stand-in body.
+- **AI flight:** all 19 base presets and five Aryx presets mounted and released,
+  a factory delivery raised the airframe supply, and off-screen captures of the
+  three finishes showed no unsupported shader.
+
+Not run: a player-flown client (cockpit, HUD, hangar, takeoff, landing, drag
+chute in use, sound by ear) and multiplayer with clients. Aryx 1.1.1 itself
+predates 0.35 and throws from its own laser-designator patch.
 
 ## NOMM release submission
 
