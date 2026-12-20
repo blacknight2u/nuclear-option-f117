@@ -11,50 +11,42 @@
 *.blend2
 *~
 
-# Unity-generated aircraft output
-UnityAuthoring/Assets/F117/Generated/
-UnityAuthoring/Assets/F117/Generated.meta
-
-# Local Blueprinter authoring dependencies
-UnityAuthoring/Assets/blueprinter/
-UnityAuthoring/Assets/blueprinter.meta
-UnityAuthoring/Assets/Plugins/
-UnityAuthoring/Assets/Plugins.meta
-
-# Unity local caches and editor preferences
-UnityAuthoring/Library/
-UnityAuthoring/Logs/
-UnityAuthoring/Temp/
-UnityAuthoring/UserSettings/
+# Unity authoring: only the F-117 sources below are tracked. A Blueprinter project
+# adds game placeholders (_donotship), game assemblies, caches and its own settings
+# around them; none of that belongs in this repository.
+/UnityAuthoring/*
+!/UnityAuthoring/Assets/
+!/UnityAuthoring/Packages/
+/UnityAuthoring/Packages/*
+!/UnityAuthoring/Packages/local.f117.authoring/
+/UnityAuthoring/Assets/*
+!/UnityAuthoring/Assets/F117Authoring/
+!/UnityAuthoring/Assets/F117Authoring.meta
+!/UnityAuthoring/Assets/F117Source/
+!/UnityAuthoring/Assets/F117Source.meta
+!/UnityAuthoring/Assets/Blueprinter/
+/UnityAuthoring/Assets/Blueprinter/*
+!/UnityAuthoring/Assets/Blueprinter/Mods/
+/UnityAuthoring/Assets/Blueprinter/Mods/*
+!/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/
+!/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp.meta
+# Written by every build
+/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Generated/
+/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Generated.meta
+/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Skin/
+/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Skin.meta
+/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/modinfo.json
+/UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/modinfo.json.meta
+/UnityAuthoring/Assets/F117Source/Reports/
+/UnityAuthoring/Assets/F117Source/Reports.meta
 
 # Release output
 Package/blacknight2u.f117a.nighthawk/F117Nighthawk.dll
 Package/blacknight2u.f117a.nighthawk/*.nobp
-PackStaging-*/
 *.nommpack
 artifacts/
 
-# Local diagnostics and reports
-/tmp/
+# Logs and downloaded render environment
 *.log
-F117_Contract_Validation.txt
-F117_Full_Component_Inventory.txt
-F117_Bundle_Audit_*.json
-Diagnostics/
-ReferenceAudit/
-BaselineSnapshots/
-NeutralAudit/
-TailCompare/
-Tools/Assets/RenderPreviews/
 Tools/Assets/RenderEnvironment/*
 !Tools/Assets/RenderEnvironment/README.md
-
-# Local experiments and previous installs
-Candidate-*/
-InstalledBackup/
-InstalledBackups/
-ModelBackups/
-PluginRollback*/
-Recovered/
-SourceModel-Original/
-Tools/Research/Assets/

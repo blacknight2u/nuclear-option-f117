@@ -4,7 +4,6 @@ using System.Linq;
 using System.Reflection;
 using BepInEx.Bootstrap;
 using HarmonyLib;
-using UnityEngine;
 
 namespace Blacknight2u.F117Nighthawk
 {
@@ -12,20 +11,17 @@ namespace Blacknight2u.F117Nighthawk
     {
         private const string EqualizerPluginGuid = "com.equalizer.unified";
 
-        // The F-117 ($120M, rank 4) follows the two stock rank-4 airframes whose
-        // production values are closest to it: KR-67 Ifrit ($126M) and EW-25
-        // Medusa ($145M). Restricting the sources to stock keys prevents another
-        // mod aircraft from creating a production loop.
+        // Production follows the two stock rank-4 airframes closest in value.
+        // Stock keys only, so no mod aircraft can form a production loop.
         private static readonly HashSet<string> ProductionPeerKeys =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                "Multirole1",
-                "EW1"
+                "Multirole1", // KR-67 Ifrit
+                "EW1"         // EW-25 Medusa
             };
 
-        private static AircraftDefinition f117Definition;
         private static bool loggedEqualizerDelegation;
-        private static bool warnedMissingDefinition;
+        private static string loggedSupplyProblem;
 
         internal static void AddInitialSupply(FactionHQ hq)
         {
@@ -100,37 +96,65 @@ namespace Blacknight2u.F117Nighthawk
 
         private static bool TryGetF117Definition(out AircraftDefinition definition)
         {
-            if (f117Definition != null)
+            string problem = FindRegisteredDefinition(out definition);
+            if (problem == null)
             {
-                definition = f117Definition;
+                loggedSupplyProblem = null;
                 return true;
             }
 
-            UnitDefinition registered;
-            if (Encyclopedia.Lookup.TryGetValue(Plugin.AircraftKey, out registered))
-                f117Definition = registered as AircraftDefinition;
-            if (f117Definition == null)
+            // Every faction and every peer delivery asks; report a cause once.
+            if (problem != loggedSupplyProblem)
             {
-                f117Definition = Resources.FindObjectsOfTypeAll<AircraftDefinition>()
-                    .FirstOrDefault(candidate => candidate != null &&
-                        string.Equals(candidate.jsonKey, Plugin.AircraftKey,
-                            StringComparison.Ordinal));
+                loggedSupplyProblem = problem;
+                Plugin.Log.LogWarning("F-117 requisition supply skipped: " + problem);
+            }
+            return false;
+        }
+
+        // Supply is keyed by the definition at its registry index; only the registered object at its own
+        // index can be sent. Resolve on every request: Blueprinter registers the aircraft some time after
+        // loading the bundle.
+        private static string FindRegisteredDefinition(out AircraftDefinition definition)
+        {
+            definition = null;
+
+            UnitDefinition registered;
+            if (Encyclopedia.Lookup == null ||
+                !Encyclopedia.Lookup.TryGetValue(Plugin.AircraftKey, out registered) ||
+                registered == null || !(registered is AircraftDefinition))
+            {
+                return "the game's unit registry holds no aircraft under '" + Plugin.AircraftKey +
+                    "'. Blueprinter has not registered it yet, or did not finish loading.";
             }
 
-            definition = f117Definition;
-            if (definition == null && !warnedMissingDefinition)
+            int? index = ((INetworkDefinition)registered).LookupIndex;
+            Encyclopedia encyclopedia = Encyclopedia.i;
+            if (!index.HasValue || encyclopedia == null || encyclopedia.IndexLookup == null ||
+                index.Value < 0 || index.Value >= encyclopedia.IndexLookup.Count ||
+                !ReferenceEquals(encyclopedia.IndexLookup[index.Value], registered))
             {
-                warnedMissingDefinition = true;
-                Plugin.Log.LogWarning("F-117 requisition integration could not find its aircraft definition.");
+                return "the registered aircraft has no valid network index (" +
+                    (index.HasValue ? index.Value.ToString() : "none") +
+                    "), so its supply could not be sent to players.";
             }
-            return definition != null;
+
+            definition = (AircraftDefinition)registered;
+            return null;
         }
 
         private static IEnumerable<AircraftDefinition> FindProductionPeers()
         {
-            return Resources.FindObjectsOfTypeAll<AircraftDefinition>()
-                .Where(definition => definition != null &&
-                    ProductionPeerKeys.Contains(definition.jsonKey));
+            if (Encyclopedia.Lookup == null)
+                yield break;
+
+            foreach (string key in ProductionPeerKeys)
+            {
+                UnitDefinition registered;
+                if (Encyclopedia.Lookup.TryGetValue(key, out registered) &&
+                    registered is AircraftDefinition)
+                    yield return (AircraftDefinition)registered;
+            }
         }
 
         private static bool IsRestricted(FactionHQ hq, AircraftDefinition definition)
@@ -159,8 +183,7 @@ namespace Blacknight2u.F117Nighthawk
     [HarmonyPatch]
     internal static class F117FactoryProductionPatch
     {
-        // Nuclear Option 0.35 replaced the per-unit ProduceUnit call with a once-per-second
-        // Produce tick that records lastProductionTime only when a unit is delivered.
+        // Factory.Produce ticks once per second and sets lastProductionTime only when a unit is delivered.
         private static MethodBase TargetMethod()
         {
             return AccessTools.Method(typeof(Factory), "Produce")

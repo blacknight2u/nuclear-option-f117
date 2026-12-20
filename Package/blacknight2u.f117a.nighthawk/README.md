@@ -11,10 +11,12 @@ when you expose the aircraft part of the attack.
 
 ## Choose your payload
 
-The aircraft includes **19 base loadout presets**, with options for guided bombs,
+The aircraft includes **21 base loadout presets**, with options for guided bombs,
 anti-radar missiles, anti-ship weapons, defensive missiles and nuclear strike.
-Configure each bay separately to suit the mission. The built-in jammer stays
-installed with every loadout.
+Configure each bay separately to suit the mission. The radar jammer has its own
+internal slot and is preselected; set it to Empty to fly without it. With the
+jammer and both bays set to Empty, the **Dense Bays** slot unlocks and packs more
+bombs into the bays.
 
 Install the optional [Aryx Weaponry Pack 1.1.1](https://github.com/Aryx3D/AryxWeaponryPack/releases/tag/1.1.1)
 to add **10 more presets**:
@@ -38,7 +40,7 @@ guidance. The F-117 works with its base loadouts when that pack is absent.
 
 - Twin non-afterburning engines and high-subsonic performance.
 - Passive electro-optical targeting, laser designation and radar warning.
-- Built-in radar jammer, 64 chaff and 32 infrared flares.
+- Internal radar jammer (optional), 64 chaff and 32 infrared flares.
 - Animated landing gear, weapon bays, canopy and automatic drag chute.
 - Custom damage model and aircraft status display.
 - Three finishes: **Nighthawk Black**, **Farewell Flag / Matte Black**, and
@@ -72,25 +74,29 @@ Install and enable **F-117A Nighthawk** through NOMM; Blueprinter is listed as i
 dependency. Restart the game after updating. Aryx Weaponry Pack is optional and
 must be installed separately.
 
+The plugin and the aircraft file in one download belong together. When installing
+by hand, replace both; do not mix them with files from an earlier version.
+
 For multiplayer, the host and clients need matching aircraft and optional
 weapon-pack versions. This update has not been validated in a multiplayer session.
 
 ## Tested status
 
-Version 0.7.0 adapts the aircraft to Nuclear Option 0.35, which moved the game to
-Unity 6. It was checked on a local dedicated server only, with AI pilots. There
-the aircraft loads and flies without errors, every base preset mounts and
-releases through the bay doors, factory deliveries add airframes, and the three
-finishes draw without shader errors. Automated runtime checks cover loadouts with
-and without Aryx, bay fit, rearming, weapon rail clearance, approach-controller
-transitions and the chute's deployment gates.
+Version 0.8.0 rebuilds the aircraft file for Nuclear Option 0.35.
 
-No player has flown this version on 0.35. The cockpit displays, hangar screens,
-takeoff and landing, and multiplayer with clients are unverified. Engine sound
-now uses the game's FS-12 sound set and has not been checked by ear.
+Checked on Nuclear Option 0.35.2 in automated single-player test runs. The
+aircraft loads, all 21 base presets spawn with the expected weight and balance,
+and takeoff and flight match version 0.7.0. Both bays open and release their
+weapons, including the Dense Bays loads. The jammer slot can be set to Empty,
+and the drag chute deploys and jettisons as described above. The Aryx presets
+mount and release. The cockpit displays, HUD and damage diagram were checked in
+captured images.
+
+Not yet verified: multiplayer, and the live targeting-camera picture and boot
+screen, which the automated runs cannot show.
 
 Aryx Weaponry Pack 1.1.1 predates 0.35. Its F-117 presets mounted and fired in
-these checks, but Blueprinter reports the pack as outdated and the pack logs an
+earlier checks, but Blueprinter reports the pack as outdated and the pack logs an
 error of its own when a laser designator is removed.
 
 ## Model credit

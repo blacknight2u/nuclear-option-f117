@@ -1,0 +1,1324 @@
+{
+  "space": "Unity: metres, x right, y up, z forward, relative to the aircraft root; angles in degrees, right-handed about the given axis as seen in Unity's left-handed frame noted in 'handedness'",
+  "handedness": "hingeAxis is the direction, in aircraft space, of the node's driven local axis as Unity sees it after FBX import (local X for legs, braces, gear doors, canopy, wheels and control surfaces; local Y for the nose strut twist; local Z for bay doors, their actuators and the chute doors). closedAngle/openAngle are the numbers to write into the stock field for that local axis (localEulerAngles component, foldDegrees, hingeAngle, strutRotation). A positive angle is what Unity's Quaternion.AngleAxis(angle, hingeAxis) does: clockwise when you look along hingeAxis from its tail to its tip. Worked example: F117_Canopy has hingeAxis (1,0,0) (aircraft right) and openAngle -40; AngleAxis(-40, right) moves a point 1 m ahead of the hinge to y = +0.643, z = +0.766, so the canopy nose rises. Conversion used: Blender file (x left, y up, z forward) -> Unity (-x, y, z); a right-handed Blender rotation of t degrees about axis (ax,ay,az) equals Unity AngleAxis(t, (ax,-ay,-az)).",
+  "source": "F117_Production_Hinged3.blend",
+  "parts": [
+    {
+      "name": "F117_Gear_Nose",
+      "parent": null,
+      "group": "nose_gear",
+      "role": "leg",
+      "hingeOrigin": [
+        0.018829,
+        -0.234605,
+        4.97085
+      ],
+      "hingeAxis": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "closedAngle": -102.5,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.gearHinge; foldDegrees = closedAngle. Upper strut, trunnion and taxi light. Today's baked keys add an extra leg rotation that grows to about 10 degrees and snaps back at the last key; that kink is not reproduced (stock motion is a steady swing, up to 142 mm different mid-travel, identical at both ends). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Nose_Strut",
+      "parent": "F117_Gear_Nose",
+      "group": "nose_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        0.000542,
+        -1.264808,
+        4.97085
+      ],
+      "hingeAxis": [
+        0.0,
+        1.0,
+        -2e-06
+      ],
+      "closedAngle": -180.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.001,
+      "note": "LandingGear.strutRotationTransform; strutRotation = closedAngle (twist about the strut axis, linear in fold). Driven local axis: Y."
+    },
+    {
+      "name": "F117_Gear_Nose_Slider",
+      "parent": "F117_Gear_Nose_Strut",
+      "group": "nose_gear",
+      "role": "unsprung",
+      "hingeOrigin": [
+        0.000542,
+        -2.064669,
+        4.970852
+      ],
+      "hingeAxis": [
+        0.0,
+        1.0,
+        -2e-06
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.unsprung of this gear: the game writes its world position every physics step (LandingGear.cs 665 on the ground, 710 in the air) along its local Y, and writes localEulerAngles = (0, steeringAngle, 0) for nose-wheel steering (728). Rest pose = zero compression; local rotation must stay identity under its _Mount. Driven local axis: Y."
+    },
+    {
+      "name": "F117_Gear_Nose_TorqueUpper",
+      "parent": "F117_Gear_Nose_Strut",
+      "group": "nose_gear",
+      "role": "other",
+      "hingeOrigin": [
+        0.000542,
+        -1.066215,
+        5.100442
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.joints[i].hinge1 (sprung torque link). IKJoint.Update turns it with LookAt(knee, v2) about its local X (the pin). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Nose_TorqueLower",
+      "parent": "F117_Gear_Nose_Slider",
+      "group": "nose_gear",
+      "role": "other",
+      "hingeOrigin": [
+        0.000542,
+        -1.723595,
+        5.100443
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.joints[i].hinge2 (unsprung torque link). IKJoint.Update turns it with LookAt(knee, v2) about its local X (the pin). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Nose_Fork",
+      "parent": "F117_Gear_Nose_Slider",
+      "group": "nose_gear",
+      "role": "bogie",
+      "hingeOrigin": [
+        -0.10978,
+        -1.918106,
+        5.029648
+      ],
+      "hingeAxis": [
+        1.0,
+        -0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 234.555,
+      "note": "Rigid on the strut. Today it also slides 234.6 mm along the strut while retracting (oleo shrink); no stock field does that, so stowed it sits 229 mm further forward and 51 mm higher, still fully inside the closed bay. fitErrorMm is that slide. No hinge of its own."
+    },
+    {
+      "name": "F117_Gear_Nose_Wheel",
+      "parent": "F117_Gear_Nose_Fork",
+      "group": "nose_gear",
+      "role": "wheel",
+      "hingeOrigin": [
+        -0.000188,
+        -2.064668,
+        5.03928
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.wheels[0]; spins about local X. No fold angle. Driven local axis: X (free spin)."
+    },
+    {
+      "name": "F117_Gear_Nose_BraceUpper",
+      "parent": null,
+      "group": "nose_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        0.021676,
+        0.223959,
+        6.040682
+      ],
+      "hingeAxis": [
+        0.999926,
+        -0.003472,
+        -0.011626
+      ],
+      "closedAngle": 39.8466,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Drag brace upper member, hinged on the airframe. GearPart.foldAngles = (closedAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Nose_BraceLower",
+      "parent": "F117_Gear_Nose_BraceUpper",
+      "group": "nose_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        0.007243,
+        -0.509209,
+        5.411877
+      ],
+      "hingeAxis": [
+        0.999984,
+        0.002731,
+        -0.005022
+      ],
+      "closedAngle": -164.489,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Drag brace lower member, hinged at the knee on the upper member. GearPart.foldAngles = (closedAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Nose",
+      "parent": null,
+      "group": "nose_gear",
+      "role": "door",
+      "hingeOrigin": [
+        -0.302446,
+        -0.289607,
+        5.861828
+      ],
+      "hingeAxis": [
+        -0.002924,
+        -0.074104,
+        -0.997246
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 89.7622,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.gearDoors entry: closedAngle (0,0,0), openAngle (openAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Left",
+      "parent": null,
+      "group": "left_gear",
+      "role": "leg",
+      "hingeOrigin": [
+        -2.025484,
+        -0.060167,
+        -0.767891
+      ],
+      "hingeAxis": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "closedAngle": -95.7148,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.gearHinge; foldDegrees = closedAngle. Strut, trunnion and torque links. Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Left_Slider",
+      "parent": "F117_Gear_Left",
+      "group": "left_gear",
+      "role": "unsprung",
+      "hingeOrigin": [
+        -2.074207,
+        -1.929275,
+        -0.768922
+      ],
+      "hingeAxis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.unsprung of this gear: the game writes its world position every physics step (LandingGear.cs 665 on the ground, 710 in the air) along its local Y, and localEulerAngles = (0, 0, 0) through strutRotationTransform = null and strutRotation 0 (269-271, 334, 410, 427). Rest pose = zero compression; local rotation must stay identity under its _Mount. Driven local axis: Y."
+    },
+    {
+      "name": "F117_Gear_Left_TorqueUpper",
+      "parent": "F117_Gear_Left",
+      "group": "left_gear",
+      "role": "other",
+      "hingeOrigin": [
+        -2.074207,
+        -0.834925,
+        -0.898409
+      ],
+      "hingeAxis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.joints[i].hinge1 (sprung torque link). IKJoint.Update turns it with LookAt(knee, v2) about its local X (the pin). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Left_TorqueLower",
+      "parent": "F117_Gear_Left_Slider",
+      "group": "left_gear",
+      "role": "other",
+      "hingeOrigin": [
+        -2.074207,
+        -1.4309,
+        -0.898773
+      ],
+      "hingeAxis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.joints[i].hinge2 (unsprung torque link). IKJoint.Update turns it with LookAt(knee, v2) about its local X (the pin). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Left_Wheel",
+      "parent": "F117_Gear_Left_Slider",
+      "group": "left_gear",
+      "role": "wheel",
+      "hingeOrigin": [
+        -2.077004,
+        -1.929275,
+        -0.768896
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.wheels[0]; spins about local X. No fold angle. Driven local axis: X (free spin)."
+    },
+    {
+      "name": "F117_Gear_Left_BraceUpper",
+      "parent": null,
+      "group": "left_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        -2.084578,
+        0.44105,
+        0.628586
+      ],
+      "hingeAxis": [
+        0.999999,
+        -0.000181,
+        -0.001626
+      ],
+      "closedAngle": 45.5517,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Folding brace upper member, hinged on the airframe. GearPart.foldAngles = (closedAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Left_BraceLower",
+      "parent": "F117_Gear_Left_BraceUpper",
+      "group": "left_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        -2.075999,
+        -0.380778,
+        -0.212132
+      ],
+      "hingeAxis": [
+        0.999999,
+        0.000656,
+        -0.000974
+      ],
+      "closedAngle": -148.5167,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Folding brace lower member with its light, hinged at the knee. GearPart.foldAngles = (closedAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Left_Outer",
+      "parent": null,
+      "group": "left_gear",
+      "role": "door",
+      "hingeOrigin": [
+        -1.861843,
+        -0.418237,
+        0.850774
+      ],
+      "hingeAxis": [
+        -0.000858,
+        0.003856,
+        -0.999992
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -99.9965,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.gearDoors entry: closedAngle (0,0,0), openAngle (openAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Left_Outer_Frame",
+      "parent": null,
+      "group": "left_gear",
+      "role": "door",
+      "hingeOrigin": [
+        -1.86177,
+        -0.418563,
+        0.935434
+      ],
+      "hingeAxis": [
+        -0.000858,
+        0.003856,
+        -0.999992
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -99.9965,
+      "fitErrorMm": 0.0,
+      "note": "Forward door panel/frame; its own gearDoors entry (same stage as the outer door). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Left_Outer_Rod",
+      "parent": "F117_GearDoor_Left_Outer_Frame",
+      "group": "left_gear",
+      "role": "door",
+      "hingeOrigin": [
+        -1.905953,
+        -0.167322,
+        1.402212
+      ],
+      "hingeAxis": [
+        -0.006737,
+        -0.001869,
+        -0.999976
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 90.6311,
+      "fitErrorMm": 0.0,
+      "note": "Door link rod hinged on the forward panel; gearDoors entry. Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Left_Inner",
+      "parent": null,
+      "group": "left_gear",
+      "role": "door",
+      "hingeOrigin": [
+        -2.077739,
+        -0.360699,
+        -0.980458
+      ],
+      "hingeAxis": [
+        1.0,
+        -0.0,
+        0.0
+      ],
+      "closedAngle": -119.7235,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Strut-linked door: follows the leg, so drive it as a GearPart (foldAngles = (closedAngle,0,0)), not as a gearDoors entry. Driven local axis: X. Third pass: gear-down pose turned 14 deg further aft about the upper ends of the door's link arms (they stay on the strut), so the torque links and tyre clear the door over the strut's own travel; the hinge line moved to the line that keeps the closed pose exactly; closedAngle = Hinged2 value - 14."
+    },
+    {
+      "name": "F117_Gear_Right",
+      "parent": null,
+      "group": "right_gear",
+      "role": "leg",
+      "hingeOrigin": [
+        2.030102,
+        -0.060167,
+        -0.767891
+      ],
+      "hingeAxis": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "closedAngle": -95.7148,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.gearHinge; foldDegrees = closedAngle. Strut, trunnion and torque links. Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Right_Slider",
+      "parent": "F117_Gear_Right",
+      "group": "right_gear",
+      "role": "unsprung",
+      "hingeOrigin": [
+        2.074288,
+        -1.929323,
+        -0.768924
+      ],
+      "hingeAxis": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.unsprung of this gear: the game writes its world position every physics step (LandingGear.cs 665 on the ground, 710 in the air) along its local Y, and localEulerAngles = (0, 0, 0) through strutRotationTransform = null and strutRotation 0 (269-271, 334, 410, 427). Rest pose = zero compression; local rotation must stay identity under its _Mount. Driven local axis: Y."
+    },
+    {
+      "name": "F117_Gear_Right_TorqueUpper",
+      "parent": "F117_Gear_Right",
+      "group": "right_gear",
+      "role": "other",
+      "hingeOrigin": [
+        2.074288,
+        -0.835068,
+        -0.898668
+      ],
+      "hingeAxis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.joints[i].hinge1 (sprung torque link). IKJoint.Update turns it with LookAt(knee, v2) about its local X (the pin). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Right_TorqueLower",
+      "parent": "F117_Gear_Right_Slider",
+      "group": "right_gear",
+      "role": "other",
+      "hingeOrigin": [
+        2.074288,
+        -1.431822,
+        -0.898199
+      ],
+      "hingeAxis": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.joints[i].hinge2 (unsprung torque link). IKJoint.Update turns it with LookAt(knee, v2) about its local X (the pin). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Right_Wheel",
+      "parent": "F117_Gear_Right_Slider",
+      "group": "right_gear",
+      "role": "wheel",
+      "hingeOrigin": [
+        2.077082,
+        -1.929323,
+        -0.768895
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.wheels[0]; spins about local X. No fold angle. Driven local axis: X (free spin)."
+    },
+    {
+      "name": "F117_Gear_Right_BraceUpper",
+      "parent": null,
+      "group": "right_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        2.084273,
+        0.441032,
+        0.628584
+      ],
+      "hingeAxis": [
+        0.999999,
+        0.000416,
+        0.001205
+      ],
+      "closedAngle": 45.5572,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.001,
+      "note": "Folding brace upper member, hinged on the airframe. GearPart.foldAngles = (closedAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_Gear_Right_BraceLower",
+      "parent": "F117_Gear_Right_BraceUpper",
+      "group": "right_gear",
+      "role": "strut",
+      "hingeOrigin": [
+        2.075994,
+        -0.380839,
+        -0.212073
+      ],
+      "hingeAxis": [
+        1.0,
+        -0.000267,
+        0.00048
+      ],
+      "closedAngle": -148.5281,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Folding brace lower member with its light, hinged at the knee. GearPart.foldAngles = (closedAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Right_Outer",
+      "parent": null,
+      "group": "right_gear",
+      "role": "door",
+      "hingeOrigin": [
+        1.741613,
+        -0.415647,
+        0.861099
+      ],
+      "hingeAxis": [
+        -0.000549,
+        0.00366,
+        -0.999993
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 98.1522,
+      "fitErrorMm": 0.0,
+      "note": "LandingGear.gearDoors entry: closedAngle (0,0,0), openAngle (openAngle,0,0). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Right_Outer_Frame",
+      "parent": null,
+      "group": "right_gear",
+      "role": "door",
+      "hingeOrigin": [
+        1.741658,
+        -0.41595,
+        0.943797
+      ],
+      "hingeAxis": [
+        -0.000549,
+        0.003659,
+        -0.999993
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 98.1522,
+      "fitErrorMm": 0.027,
+      "note": "Forward door panel/frame; its own gearDoors entry (same stage as the outer door). Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Right_Outer_Rod",
+      "parent": "F117_GearDoor_Right_Outer_Frame",
+      "group": "right_gear",
+      "role": "door",
+      "hingeOrigin": [
+        1.905259,
+        -0.165564,
+        1.406837
+      ],
+      "hingeAxis": [
+        0.033123,
+        -0.022551,
+        -0.999197
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -89.9461,
+      "fitErrorMm": 0.0,
+      "note": "Door link rod hinged on the forward panel; gearDoors entry. Driven local axis: X."
+    },
+    {
+      "name": "F117_GearDoor_Right_Inner",
+      "parent": null,
+      "group": "right_gear",
+      "role": "door",
+      "hingeOrigin": [
+        2.077664,
+        -0.36996,
+        -0.978722
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "closedAngle": -120.0839,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "Strut-linked door: follows the leg, so drive it as a GearPart (foldAngles = (closedAngle,0,0)), not as a gearDoors entry. Driven local axis: X. Third pass: gear-down pose turned 14 deg further aft about the upper ends of the door's link arms (they stay on the strut), so the torque links and tyre clear the door over the strut's own travel; the hinge line moved to the line that keeps the closed pose exactly; closedAngle = Hinged2 value - 14."
+    },
+    {
+      "name": "F117_BayDoor_Left",
+      "parent": null,
+      "group": "bay_left",
+      "role": "door",
+      "hingeOrigin": [
+        -0.031099,
+        -0.35289,
+        0.840815
+      ],
+      "hingeAxis": [
+        -0.0,
+        -0.009692,
+        0.999953
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 90.0025,
+      "fitErrorMm": 0.0,
+      "note": "BayDoor component on this node; hingeAngle = openAngle (local Z). Driven local axis: Z."
+    },
+    {
+      "name": "F117_BayDoor_Left_Rod",
+      "parent": "F117_BayDoor_Left",
+      "group": "bay_left",
+      "role": "strut",
+      "hingeOrigin": [
+        -0.211579,
+        -0.284008,
+        3.038255
+      ],
+      "hingeAxis": [
+        -0.004377,
+        -0.013717,
+        0.999896
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -91.3613,
+      "fitErrorMm": 0.0,
+      "note": "Actuator rod pivoting on the door. Nested BayDoor (hingeAngle = openAngle) or an aim constraint at the actuator pivot. Driven local axis: Z."
+    },
+    {
+      "name": "F117_BayDoor_Left_Actuator",
+      "parent": null,
+      "group": "bay_left",
+      "role": "strut",
+      "hingeOrigin": [
+        -0.624076,
+        0.578109,
+        3.13814
+      ],
+      "hingeAxis": [
+        -0.014117,
+        -0.346665,
+        0.937883
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -1.4429,
+      "fitErrorMm": 0.0,
+      "note": "Actuator cylinder pivoting in the bay roof. BayDoor (hingeAngle = openAngle) or an aim constraint at the rod pivot. Driven local axis: Z."
+    },
+    {
+      "name": "F117_BayDoor_Right",
+      "parent": null,
+      "group": "bay_right",
+      "role": "door",
+      "hingeOrigin": [
+        0.033458,
+        -0.352851,
+        0.836704
+      ],
+      "hingeAxis": [
+        0.0,
+        -0.009692,
+        0.999953
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -89.9995,
+      "fitErrorMm": 0.0,
+      "note": "BayDoor component on this node; hingeAngle = openAngle (local Z). Driven local axis: Z."
+    },
+    {
+      "name": "F117_BayDoor_Right_Rod",
+      "parent": "F117_BayDoor_Right",
+      "group": "bay_right",
+      "role": "strut",
+      "hingeOrigin": [
+        0.21394,
+        -0.28442,
+        3.037922
+      ],
+      "hingeAxis": [
+        0.00451,
+        -0.013838,
+        0.999894
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 91.3148,
+      "fitErrorMm": 0.0,
+      "note": "Actuator rod pivoting on the door. Nested BayDoor (hingeAngle = openAngle) or an aim constraint at the actuator pivot. Driven local axis: Z."
+    },
+    {
+      "name": "F117_BayDoor_Right_Actuator",
+      "parent": null,
+      "group": "bay_right",
+      "role": "strut",
+      "hingeOrigin": [
+        0.625043,
+        0.574048,
+        3.14134
+      ],
+      "hingeAxis": [
+        0.015026,
+        -0.365559,
+        0.930667
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 1.4072,
+      "fitErrorMm": 0.0,
+      "note": "Actuator cylinder pivoting in the bay roof. BayDoor (hingeAngle = openAngle) or an aim constraint at the rod pivot. Driven local axis: Z."
+    },
+    {
+      "name": "F117_Canopy",
+      "parent": null,
+      "group": "canopy",
+      "role": "other",
+      "hingeOrigin": [
+        -0.001462,
+        1.739702,
+        4.270012
+      ],
+      "hingeAxis": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -40.0,
+      "fitErrorMm": 0.0,
+      "note": "Canopy.canopyHinges[0]: transform = this node, hingeAngle = openAngle (local X). Driven local axis: X."
+    },
+    {
+      "name": "F117_ChuteDoor_Left",
+      "parent": null,
+      "group": "chute",
+      "role": "door",
+      "hingeOrigin": [
+        -0.313739,
+        0.614148,
+        -4.553567
+      ],
+      "hingeAxis": [
+        0.0,
+        0.214625,
+        0.976697
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 75.0017,
+      "fitErrorMm": 0.0,
+      "note": "No stock drag-chute component exists. A stock BayDoor on this node (hingeAngle = openAngle) can do the motion; only the trigger stays in the plugin. Driven local axis: Z."
+    },
+    {
+      "name": "F117_ChuteDoor_Right",
+      "parent": null,
+      "group": "chute",
+      "role": "door",
+      "hingeOrigin": [
+        0.313739,
+        0.614406,
+        -4.552393
+      ],
+      "hingeAxis": [
+        -0.0,
+        0.214625,
+        0.976697
+      ],
+      "closedAngle": 0.0,
+      "openAngle": -75.1368,
+      "fitErrorMm": 0.0,
+      "note": "No stock drag-chute component exists. A stock BayDoor on this node (hingeAngle = openAngle) can do the motion; only the trigger stays in the plugin. Driven local axis: Z."
+    },
+    {
+      "name": "F117_Elevon_L_Inner",
+      "parent": null,
+      "group": "control",
+      "role": "surface",
+      "hingeOrigin": [
+        -3.83867,
+        -0.090729,
+        -3.934595
+      ],
+      "hingeAxis": [
+        0.553226,
+        0.024432,
+        0.832673
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "ControlSurface.visibleMesh = this node (rotates about local X from its resting rotation). Deflection limits are flight-model values, not model data. Hinge line taken from the existing pivot."
+    },
+    {
+      "name": "F117_Elevon_L_Outer",
+      "parent": null,
+      "group": "control",
+      "role": "surface",
+      "hingeOrigin": [
+        -5.27093,
+        -0.103268,
+        -6.088681
+      ],
+      "hingeAxis": [
+        0.553226,
+        0.024432,
+        0.832673
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "ControlSurface.visibleMesh = this node (rotates about local X from its resting rotation). Deflection limits are flight-model values, not model data. Hinge line taken from the existing pivot."
+    },
+    {
+      "name": "F117_Elevon_R_Inner",
+      "parent": null,
+      "group": "control",
+      "role": "surface",
+      "hingeOrigin": [
+        3.838671,
+        -0.090729,
+        -3.934595
+      ],
+      "hingeAxis": [
+        0.553226,
+        -0.024432,
+        -0.832673
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "ControlSurface.visibleMesh = this node (rotates about local X from its resting rotation). Deflection limits are flight-model values, not model data. Hinge line taken from the existing pivot."
+    },
+    {
+      "name": "F117_Elevon_R_Outer",
+      "parent": null,
+      "group": "control",
+      "role": "surface",
+      "hingeOrigin": [
+        5.270928,
+        -0.103267,
+        -6.088681
+      ],
+      "hingeAxis": [
+        0.553517,
+        -0.024438,
+        -0.832479
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "ControlSurface.visibleMesh = this node (rotates about local X from its resting rotation). Deflection limits are flight-model values, not model data. Hinge line taken from the existing pivot."
+    },
+    {
+      "name": "F117_Rudder_L",
+      "parent": null,
+      "group": "control",
+      "role": "surface",
+      "hingeOrigin": [
+        -0.570847,
+        0.765271,
+        -7.632117
+      ],
+      "hingeAxis": [
+        0.33994,
+        -0.436672,
+        0.832922
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "ControlSurface.visibleMesh = this node (rotates about local X from its resting rotation). Deflection limits are flight-model values, not model data. Hinge line taken from the existing pivot (was the pivot's local Z; the node is now turned so local X is the hinge)."
+    },
+    {
+      "name": "F117_Rudder_R",
+      "parent": null,
+      "group": "control",
+      "role": "surface",
+      "hingeOrigin": [
+        0.570847,
+        0.765271,
+        -7.632118
+      ],
+      "hingeAxis": [
+        0.340148,
+        0.436398,
+        -0.832981
+      ],
+      "closedAngle": 0.0,
+      "openAngle": 0.0,
+      "fitErrorMm": 0.0,
+      "note": "ControlSurface.visibleMesh = this node (rotates about local X from its resting rotation). Deflection limits are flight-model values, not model data. Hinge line taken from the existing pivot (was the pivot's local Z; the node is now turned so local X is the hinge)."
+    }
+  ],
+  "ikJoints": [
+    {
+      "gear": "Nose",
+      "hinge1": "F117_Gear_Nose_TorqueUpper",
+      "hinge2": "F117_Gear_Nose_TorqueLower",
+      "elbow": "F117_Gear_Nose_TorqueElbow",
+      "elbowParent": "F117_Gear_Nose_Slider",
+      "hinge1Unity": [
+        0.000542,
+        -1.066215,
+        5.100442
+      ],
+      "hinge2Unity": [
+        0.000542,
+        -1.723595,
+        5.100443
+      ],
+      "kneeUnity": [
+        0.000542,
+        -1.394247,
+        5.209156
+      ],
+      "a": 0.345577,
+      "b": 0.346827,
+      "restDistance": 0.65738,
+      "extensionMarginMm": 35.02,
+      "elbowRightUnity": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "elbowRotationUnity": [
+        -1e-06,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "pivotSource": "pins: bounding-box centres of Part_014 / Part_008; knee: centroid of the 12 mm contact region of the two links"
+    },
+    {
+      "gear": "Left",
+      "hinge1": "F117_Gear_Left_TorqueUpper",
+      "hinge2": "F117_Gear_Left_TorqueLower",
+      "elbow": "F117_Gear_Left_TorqueElbow",
+      "elbowParent": "F117_Gear_Left_Slider",
+      "hinge1Unity": [
+        -2.074207,
+        -0.834925,
+        -0.898409
+      ],
+      "hinge2Unity": [
+        -2.074207,
+        -1.4309,
+        -0.898773
+      ],
+      "kneeUnity": [
+        -2.074207,
+        -1.134426,
+        -0.969804
+      ],
+      "a": 0.307893,
+      "b": 0.304864,
+      "restDistance": 0.595975,
+      "extensionMarginMm": 16.78,
+      "elbowRightUnity": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "elbowRotationUnity": [
+        0.0,
+        1.0,
+        0.000306,
+        0.0
+      ],
+      "pivotSource": "centroids of the 12 mm contact regions (upper link/cylinder lug, link/link, lower link/collar lug)"
+    },
+    {
+      "gear": "Right",
+      "hinge1": "F117_Gear_Right_TorqueUpper",
+      "hinge2": "F117_Gear_Right_TorqueLower",
+      "elbow": "F117_Gear_Right_TorqueElbow",
+      "elbowParent": "F117_Gear_Right_Slider",
+      "hinge1Unity": [
+        2.074288,
+        -0.835068,
+        -0.898668
+      ],
+      "hinge2Unity": [
+        2.074288,
+        -1.431822,
+        -0.898199
+      ],
+      "kneeUnity": [
+        2.074288,
+        -1.134512,
+        -0.96991
+      ],
+      "a": 0.307802,
+      "b": 0.305836,
+      "restDistance": 0.596754,
+      "extensionMarginMm": 16.88,
+      "elbowRightUnity": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "elbowRotationUnity": [
+        0.0,
+        1.0,
+        -0.000393,
+        0.0
+      ],
+      "pivotSource": "centroids of the 12 mm contact regions (upper link/cylinder lug, link/link, lower link/collar lug)"
+    }
+  ],
+  "suspension": {
+    "Nose": {
+      "unsprung": "F117_Gear_Nose_Slider",
+      "unsprungMount": "F117_Gear_Nose_Slider_Mount",
+      "unsprungOriginUnity": [
+        0.000542,
+        -2.064669,
+        4.970852
+      ],
+      "unsprungUpUnity": [
+        0.0,
+        1.0,
+        -2e-06
+      ],
+      "unsprungRestRotationUnity": [
+        -1e-06,
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "wheelCentreUnity": [
+        -0.000188,
+        -2.064668,
+        5.03928
+      ],
+      "wheelOffsetFromOleoAxisUnity": [
+        -0.00073,
+        0.0,
+        0.068428
+      ],
+      "tyreBottomY": -2.357628,
+      "wheelCentreToTyreBottom": 0.29296,
+      "contactAtRestFromMeshUnity": [
+        -0.000188,
+        -2.357628,
+        5.03928
+      ],
+      "assemblerContactPlaneY": -2.34363496,
+      "effectiveRadiusForAssemblerPlane": 0.278967,
+      "shippedWheelRadius": 0.293,
+      "bumpStopFormula": "bumpStop.position = unsprung origin + up * (suspensionTravel - wheelRadius); bumpStop.rotation = unsprung rest rotation (up parallel, LandingGear.cs 665 / 710); bumpStop must be on the sprung side (child of the leg node or of the Sprung frame) and ON the oleo axis line, or the in-air write (710) pulls the unsprung node off the strut when the nose twists.",
+      "castPointFormula": "castPoint = child of bumpStop at local offset = wheel offset from the oleo axis (horizontal), so the probe (563) runs down through the tyre contact.",
+      "castPointLocalOffsetUnity": [
+        -0.00073,
+        0.0,
+        0.068428
+      ],
+      "axle": "Axle = child of the unsprung node at the wheel centre, rotation identity relative to the unsprung node (axle.forward = aircraft forward, axle.right = lateral, axle.up = strut up; LandingGear.cs 608, 648-656). Do not use the wheel node (it spins about X, 561).",
+      "wheels": [
+        "F117_Gear_Nose_Wheel"
+      ],
+      "sprungMeshes": [
+        "F117_Gear_Nose_Part_002",
+        "F117_Gear_Nose_Part_004",
+        "F117_Gear_Nose_Part_014",
+        "F117_Gear_Nose_Part_015",
+        "F117_Gear_Nose_Part_016",
+        "F117_Gear_Nose_Part_017"
+      ],
+      "unsprungMeshes": [
+        "F117_Gear_Nose_Part_003",
+        "F117_Gear_Nose_Part_005",
+        "F117_Gear_Nose_Part_006",
+        "F117_Gear_Nose_Part_007",
+        "F117_Gear_Nose_Part_008",
+        "F117_Gear_Nose_Part_009",
+        "F117_Gear_Nose_Part_010",
+        "F117_Gear_Nose_Part_011",
+        "F117_Gear_Nose_Part_012",
+        "F117_Gear_Nose_Part_013"
+      ],
+      "measuredOleo": {
+        "axis_vs_leg_Y_deg": 0.00013,
+        "drift_over_0_6m_mm": 0.001,
+        "rings": [
+          [
+            "piston top",
+            0.06123,
+            0.022
+          ],
+          [
+            "piston bottom",
+            0.06123,
+            0.022
+          ]
+        ]
+      },
+      "steering": {
+        "node": "F117_Gear_Nose_Slider",
+        "formula": "unsprung.localEulerAngles = (0, steeringAngle, 0) (LandingGear.cs 728)",
+        "note": "The twist node F117_Gear_Nose_Strut stays the strutRotationTransform (strutRotation = -180). The collar, upper pin and upper torque link sit on the twist node, so they do not steer; IKJoint.Update uses LookAt, which sets the world rotation, so the upper link still yaws to follow the steered knee whenever compression changes (713-719), pivoting at its own pin ahead of the strut."
+      }
+    },
+    "Left": {
+      "unsprung": "F117_Gear_Left_Slider",
+      "unsprungMount": "F117_Gear_Left_Slider_Mount",
+      "unsprungOriginUnity": [
+        -2.074207,
+        -1.929275,
+        -0.768922
+      ],
+      "unsprungUpUnity": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "unsprungRestRotationUnity": [
+        -0.0,
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "wheelCentreUnity": [
+        -2.077004,
+        -1.929275,
+        -0.768896
+      ],
+      "wheelOffsetFromOleoAxisUnity": [
+        -0.002797,
+        0.0,
+        2.7e-05
+      ],
+      "tyreBottomY": -2.358345,
+      "wheelCentreToTyreBottom": 0.42907,
+      "contactAtRestFromMeshUnity": [
+        -2.077004,
+        -2.358345,
+        -0.768896
+      ],
+      "assemblerContactPlaneY": -2.34363496,
+      "effectiveRadiusForAssemblerPlane": 0.41436,
+      "shippedWheelRadius": 0.427,
+      "bumpStopFormula": "bumpStop.position = unsprung origin + up * (suspensionTravel - wheelRadius); bumpStop.rotation = unsprung rest rotation (up parallel, LandingGear.cs 665 / 710); bumpStop must be on the sprung side (child of the leg node or of the Sprung frame) and ON the oleo axis line, or the in-air write (710) pulls the unsprung node off the strut when the nose twists.",
+      "castPointFormula": "castPoint = child of bumpStop at local offset = wheel offset from the oleo axis (horizontal), so the probe (563) runs down through the tyre contact.",
+      "castPointLocalOffsetUnity": [
+        -0.002797,
+        0.0,
+        2.7e-05
+      ],
+      "axle": "Axle = child of the unsprung node at the wheel centre, rotation identity relative to the unsprung node (axle.forward = aircraft forward, axle.right = lateral, axle.up = strut up; LandingGear.cs 608, 648-656). Do not use the wheel node (it spins about X, 561).",
+      "wheels": [
+        "F117_Gear_Left_Wheel"
+      ],
+      "sprungMeshes": [
+        "F117_Gear_Left_Part_001",
+        "F117_Gear_Left_Part_010"
+      ],
+      "unsprungMeshes": [
+        "F117_Gear_Left_Part_000",
+        "F117_Gear_Left_Part_005",
+        "F117_Gear_Left_Part_006",
+        "F117_Gear_Left_Part_007",
+        "F117_Gear_Left_Part_008",
+        "F117_Gear_Left_Part_009"
+      ],
+      "measuredOleo": {
+        "axis_vs_leg_Y_deg": 0.01905,
+        "drift_over_0_6m_mm": 0.199,
+        "rings": [
+          [
+            "piston top",
+            0.06648,
+            0.051
+          ],
+          [
+            "cylinder ring y-0.41",
+            0.09527,
+            0.466
+          ],
+          [
+            "piston wall lowest ring y-1.375",
+            2.50171,
+            0.0
+          ]
+        ]
+      },
+      "steering": null
+    },
+    "Right": {
+      "unsprung": "F117_Gear_Right_Slider",
+      "unsprungMount": "F117_Gear_Right_Slider_Mount",
+      "unsprungOriginUnity": [
+        2.074288,
+        -1.929323,
+        -0.768924
+      ],
+      "unsprungUpUnity": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "unsprungRestRotationUnity": [
+        -0.0,
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "wheelCentreUnity": [
+        2.077082,
+        -1.929323,
+        -0.768895
+      ],
+      "wheelOffsetFromOleoAxisUnity": [
+        0.002794,
+        0.0,
+        2.9e-05
+      ],
+      "tyreBottomY": -2.358388,
+      "wheelCentreToTyreBottom": 0.429065,
+      "contactAtRestFromMeshUnity": [
+        2.077082,
+        -2.358388,
+        -0.768895
+      ],
+      "assemblerContactPlaneY": -2.34363496,
+      "effectiveRadiusForAssemblerPlane": 0.414312,
+      "shippedWheelRadius": 0.427,
+      "bumpStopFormula": "bumpStop.position = unsprung origin + up * (suspensionTravel - wheelRadius); bumpStop.rotation = unsprung rest rotation (up parallel, LandingGear.cs 665 / 710); bumpStop must be on the sprung side (child of the leg node or of the Sprung frame) and ON the oleo axis line, or the in-air write (710) pulls the unsprung node off the strut when the nose twists.",
+      "castPointFormula": "castPoint = child of bumpStop at local offset = wheel offset from the oleo axis (horizontal), so the probe (563) runs down through the tyre contact.",
+      "castPointLocalOffsetUnity": [
+        0.002794,
+        -0.0,
+        2.9e-05
+      ],
+      "axle": "Axle = child of the unsprung node at the wheel centre, rotation identity relative to the unsprung node (axle.forward = aircraft forward, axle.right = lateral, axle.up = strut up; LandingGear.cs 608, 648-656). Do not use the wheel node (it spins about X, 561).",
+      "wheels": [
+        "F117_Gear_Right_Wheel"
+      ],
+      "sprungMeshes": [
+        "F117_Gear_Right_Part_001",
+        "F117_Gear_Right_Part_009"
+      ],
+      "unsprungMeshes": [
+        "F117_Gear_Right_Part_000",
+        "F117_Gear_Right_Part_005",
+        "F117_Gear_Right_Part_006",
+        "F117_Gear_Right_Part_007",
+        "F117_Gear_Right_Part_008",
+        "F117_Gear_Right_Part_010"
+      ],
+      "measuredOleo": {
+        "axis_vs_leg_Y_deg": 0.01599,
+        "drift_over_0_6m_mm": 0.167,
+        "rings": [
+          [
+            "piston top",
+            0.06648,
+            0.049
+          ],
+          [
+            "cylinder ring y-0.41",
+            0.09527,
+            0.481
+          ]
+        ]
+      },
+      "steering": null
+    }
+  },
+  "note2": "Second pass. New nodes per gear: _Slider (LandingGear.unsprung), _TorqueUpper / _TorqueLower (IKJoint hinge1 / hinge2), _TorqueElbow (IKJoint elbow, not a part: fixed child of _Slider). Model node names avoid the assembler's own F117_Gear_<Side>_Sprung / _Unsprung objects.",
+  "note3": "Third pass (from F117_Production_Hinged2.blend). Only F117_GearDoor_Left_Inner and F117_GearDoor_Right_Inner changed: hingeOrigin (moved onto the line that keeps the closed pose; distance in hinges3_aux.json third_pass) and closedAngle (Hinged2 - 14). Names, axes, all other parts, ikJoints and suspension are as in hinges2.json."
+}

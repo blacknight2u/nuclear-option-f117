@@ -24,6 +24,11 @@ namespace Blacknight2u.F117Nighthawk
             { Pgm, 1 }, { Pyre4, 4 }, { Pyre6, 6 }, { Jester, 2 },
             { Atlatl, 4 }, { Broadsword, 3 }, { Gladius, 2 }
         };
+        // The aircraft file's stations: 0 left bay, 1 right bay, 2 internal jammer, 3 dense bays.
+        private const int StationCount = 4;
+        private const int JammerStationIndex = 2;
+        private const string JammingPodKey = "F117_JammingPod";
+        private static bool reportedNoPresets;
         private static readonly HashSet<WeaponMount> Supported = new HashSet<WeaponMount>();
         private static readonly Vector3 BaySize = new Vector3(0.78f, 0.82f, 4.2f);
         // Fixed cavity center relative to either authored LOC_Weapon socket.
@@ -46,12 +51,8 @@ namespace Blacknight2u.F117Nighthawk
                 return;
             int left = Array.FindIndex(sets, set => set != null && set.name == "Left Weapon Bay");
             int right = Array.FindIndex(sets, set => set != null && set.name == "Right Weapon Bay");
-            int jammer = Array.FindIndex(sets, set => set != null && set.name == Plugin.FixedJammerHardpointName);
-            if (left < 0 || right < 0 || jammer < 0 ||
+            if (left < 0 || right < 0 ||
                 !Plugin.IsF117InternalWeaponSet(sets[left]) || !Plugin.IsF117InternalWeaponSet(sets[right]))
-                return;
-            WeaponMount fixedJammer = Plugin.FindFixedJammerMount(aircraft);
-            if (fixedJammer == null)
                 return;
 
             var available = new Dictionary<string, WeaponMount>(StringComparer.Ordinal);
@@ -86,17 +87,30 @@ namespace Blacknight2u.F117Nighthawk
             };
             var standards = (parameters.StandardLoadouts ?? new StandardLoadout[0]).ToList();
             int added = 0;
+            // Like the aircraft's own bay presets, each one carries the F-117's own jammer pod.
+            WeaponMount jammingPod = null;
+            if (sets.Length != StationCount ||
+                !Encyclopedia.WeaponLookup.TryGetValue(JammingPodKey, out jammingPod) || jammingPod == null)
+            {
+                if (!reportedNoPresets)
+                    Plugin.Log.LogWarning("F-117 optional Aryx presets skipped: the aircraft has no '" +
+                        JammingPodKey + "' or not " + StationCount + " weapon stations.");
+                reportedNoPresets = true;
+                jammingPod = null;
+            }
             foreach (string[] preset in presets)
             {
-                if (!available.TryGetValue(preset[1], out WeaponMount leftMount) ||
+                if (jammingPod == null ||
+                    !available.TryGetValue(preset[1], out WeaponMount leftMount) ||
                     !available.TryGetValue(preset[2], out WeaponMount rightMount) ||
                     standards.Any(standard => standard != null && standard.Name == preset[0]))
                     continue;
-                // One mount per hardpoint set, as the native weapon manager requires.
+                // One mount per hardpoint set, as the native weapon manager requires: both bays
+                // armed, the jammer pod on its station, the dense bays Empty.
                 List<Loadout.Mount> mounts = Enumerable.Repeat(Loadout.Mount.Empty, sets.Length).ToList();
                 mounts[left] = Loadout.Mount.FromWeaponMountSafe(leftMount);
                 mounts[right] = Loadout.Mount.FromWeaponMountSafe(rightMount);
-                mounts[jammer] = Loadout.Mount.FromWeaponMountSafe(fixedJammer);
+                mounts[JammerStationIndex] = Loadout.Mount.FromWeaponMountSafe(jammingPod);
                 standards.Add(new StandardLoadout { Name = preset[0], FuelRatio = Plugin.DefaultFuelRatio, loadout = new Loadout(mounts) });
                 added++;
             }

@@ -7,48 +7,12 @@ import argparse
 import hashlib
 import json
 import re
-from collections import Counter
 from pathlib import Path
 
 import UnityPy
 
-# Members that Nuclear Option 0.35 removed and the published 0.34 aircraft bundle still
-# serializes. Unity drops the stale values on load and Plugin/BundleMigration.cs rebuilds
-# what they described. Array indexes read "[n]". The counts are exact: a member the
-# plugin does not migrate, or a different number of them, still fails.
-PLUGIN_MIGRATED_MEMBERS = {
-    # Loadouts: rebuilt as 0.35 mounts from the same weapon references.
-    "Missing serialized field: AircraftParameters.loadouts": 1,
-    "Missing patch member: AircraftParameters.loadouts[n] (loadouts[n].weapons[n])": 57,
-    "Missing patch member: NuclearOption.SavedMission.Loadout.weapons[n] "
-    "(StandardLoadouts[n].loadout.weapons[n])": 57,
-    # Engine sound: rewired to the 0.35 spool, intake and airflow sources.
-    "Missing serialized field: Turbojet.turbineAudio": 2,
-    "Missing serialized field: Turbojet.turbineMaxPitch": 2,
-    "Missing serialized field: JetNozzle.thrustAudio": 2,
-    "Missing serialized field: JetNozzle.thrustMaxVolume": 2,
-    # Autopilot: carried over as the 0.35 bank limit.
-    "Missing serialized field: AutopilotPlane.preventInvertedFlight": 1,
-    # Had no effect on 0.34 (a limiter the game never read, empty controller
-    # references); there is nothing to carry over.
-    "Missing serialized field: AutopilotPlane.aoaLimiter": 1,
-    "Missing serialized field: Aircraft.relaxedStabilityController": 1,
-    "Missing serialized field: Pilot.relaxedStabilityController": 1,
-}
-# What an audited plugin must contain before those members are accepted.
-PLUGIN_MIGRATION_PATCH_TARGET = "Blueprinter.MemberPathSetter.TryApply"
-PLUGIN_MIGRATION_FIELDS = ("Turbojet.turbineSpoolAudio", "Aircraft.useDirectionalAudio",
-                           "AutopilotPlane.bankLimit")
 
-
-def plugin_migrates(plugin_report):
-    """True if a Test-GameCompatibility.ps1 report shows the 0.35 bundle migration."""
-    targets = {patch["target"] for patch in plugin_report.get("patches", [])}
-    fields = {f"{item['type']}.{item['field']}" for item in plugin_report.get("reflectedFields", [])}
-    return PLUGIN_MIGRATION_PATCH_TARGET in targets and fields.issuperset(PLUGIN_MIGRATION_FIELDS)
-
-
-def audit(bundle_path, schema_path, plugin_migrated=False):
+def audit(bundle_path, schema_path):
     schema = json.loads(Path(schema_path).read_text(encoding="utf-8-sig"))
     types = schema["types"]
     env = UnityPy.load(str(bundle_path))
@@ -58,7 +22,12 @@ def audit(bundle_path, schema_path, plugin_migrated=False):
     path_checks = 0
 
     def member(type_name, name, properties=False):
-        while type_name in types:
+        while type_name:
+            if type_name not in types:
+                # A generic base such as StyleApplier`1<TextStyle> is listed by its definition.
+                type_name = re.sub(r"<.*>$", "", type_name)
+                if type_name not in types:
+                    break
             info = types[type_name]
             if name in info["fields"]:
                 return info["fields"][name]
@@ -95,7 +64,8 @@ def audit(bundle_path, schema_path, plugin_migrated=False):
             if member(script, key) is None:
                 failures.append(f"Missing serialized field: {script}.{key}")
 
-    manifests = [json.loads(o.read_typetree()["m_Script"]) for o in env.objects
+    # The toolkit's Mod Builder (0.8.0 on) writes the manifest with a UTF-8 byte-order mark.
+    manifests = [json.loads(o.read_typetree()["m_Script"].lstrip("\ufeff")) for o in env.objects
                  if o.type.name == "TextAsset" and o.read_typetree()["m_Name"] == "patch_manifest"]
     if len(manifests) != 1:
         raise ValueError("Expected exactly one Blueprinter patch manifest")
@@ -117,7 +87,11 @@ def audit(bundle_path, schema_path, plugin_migrated=False):
                     path, group = path.split("::", 1)
                     if not group:
                         failures.append("Empty AudioMixer group selector")
-                for part in path.split("."):
+                # The toolkit's Mod Builder names a material texture slot by its shader property.
+                texture_slot = path.startswith("materialTexture::")
+                if texture_slot and (type_name != "UnityEngine.Material" or not path.split("::", 1)[1]):
+                    failures.append(f"Bad material texture selector: {type_name} {value['memberPath']}")
+                for part in ([] if texture_slot else path.split(".")):
                     match = re.fullmatch(r"([^\[\]]+)((?:\[\d+\])*)", part)
                     if not match:
                         failures.append(f"Unsupported member path: {value['memberPath']}")
@@ -141,15 +115,6 @@ def audit(bundle_path, schema_path, plugin_migrated=False):
                     visit(item)
 
     visit(manifest)
-    migrated = {}
-    if plugin_migrated:
-        def generic(failure):
-            return re.sub(r"\[\d+\]", "[n]", failure)
-
-        counts = Counter(generic(failure) for failure in failures)
-        migrated = {key: count for key, count in sorted(counts.items())
-                    if PLUGIN_MIGRATED_MEMBERS.get(key) == count}
-        failures = [failure for failure in failures if generic(failure) not in migrated]
     with open(bundle_path, "rb") as stream:
         bundle_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
@@ -162,7 +127,6 @@ def audit(bundle_path, schema_path, plugin_migrated=False):
         "scriptTypes": len(scripts),
         "serializedFieldChecks": field_checks,
         "patchMemberPathChecks": path_checks,
-        "pluginMigratedMembers": migrated,
         "failures": failures,
     }
 
@@ -172,13 +136,8 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("schema", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--plugin-report", type=Path,
-                        help="Test-GameCompatibility.ps1 report of the plugin the bundle ships with; "
-                             "accepts the removed members that plugin migrates at runtime")
     args = parser.parse_args()
-    plugin_migrated = bool(args.plugin_report) and plugin_migrates(
-        json.loads(args.plugin_report.read_text(encoding="utf-8-sig")))
-    report = audit(args.bundle, args.schema, plugin_migrated)
+    report = audit(args.bundle, args.schema)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))

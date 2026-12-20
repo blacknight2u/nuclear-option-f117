@@ -1,0 +1,7 @@
+{
+  "name": "local.f117.authoring",
+  "version": "0.0.1",
+  "displayName": "F-117 authoring (local build scripts)",
+  "description": "Local editor scripts that assemble the F-117 mod folder. Not part of any mod.",
+  "unity": "6000.3"
+}

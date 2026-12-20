@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>F117Nighthawk</AssemblyName>
     <RootNamespace>Blacknight2u.F117Nighthawk</RootNamespace>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <Authors>blacknight2u</Authors>
     <Description>Runtime flight-system support for the F-117A Nighthawk aircraft mod.</Description>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -14,7 +14,13 @@
     <DebugType>embedded</DebugType>
     <Optimize>true</Optimize>
     <Deterministic>true</Deterministic>
-    <PathMap>$(MSBuildProjectDirectory)=.</PathMap>
+    <!-- Nothing from the build machine may end up in the published DLL: no folder path, no
+         account name, no commit id. Symbols stay embedded so stack traces in a player's log
+         keep file names and line numbers; MapBuildMachinePaths below records source files
+         under the neutral root /_/ . -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- The Unity 6 game assemblies reference a newer System.IO.Compression than the
          netstandard2.1 reference pack. The plugin does not use that assembly. -->
     <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
@@ -26,6 +32,16 @@
   <Target Name="ValidateGameReferences" BeforeTargets="ResolveReferences">
     <Error Condition="!Exists('$(ManagedDir)\Assembly-CSharp.dll')" Text="Nuclear Option was not found at $(GameDir)." />
     <Error Condition="!Exists('$(BepInExCoreDir)\BepInEx.dll')" Text="BepInEx 5 was not found under $(GameDir)\BepInEx\core." />
+  </Target>
+
+  <!-- Set just before compiling so the map also covers an intermediate folder chosen on the
+       command line. Longest prefix first; the profile entry is a catch-all. -->
+  <Target Name="MapBuildMachinePaths" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <IntermediateFullPath>$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))))</IntermediateFullPath>
+      <PathMap>$(IntermediateFullPath)=/_/obj/,$(MSBuildProjectDirectory)=/_/</PathMap>
+      <PathMap Condition="'$(UserProfile)' != ''">$(PathMap),$(UserProfile)=/_/home/</PathMap>
+    </PropertyGroup>
   </Target>
 
   <ItemGroup>
@@ -81,13 +97,5 @@
       <HintPath>$(ManagedDir)\UnityEngine.UIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
-  </ItemGroup>
-
-  <ItemGroup>
-    <EmbeddedResource Include="..\UnityAuthoring\Assets\F117\UI\F117_Damage.png"
-                      LogicalName="Blacknight2u.F117Nighthawk.F117_Damage.png" />
-    <EmbeddedResource Include="..\UnityAuthoring\Assets\F117\UI\DamageSections\*.png">
-      <LogicalName>Blacknight2u.F117Nighthawk.DamageSections.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
   </ItemGroup>
 </Project>

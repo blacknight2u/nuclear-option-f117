@@ -73,15 +73,11 @@ try {
                     if ($instruction.OpCode.Name -eq 'ldstr' -and !$targetName) { $targetName = [string]$instruction.Operand }
                 }
                 if ($targetName -match '^([^:]+):(.+)$') { $targetType = $Matches[1]; $targetName = $Matches[2] }
-                if ($selector.Name -eq 'TargetMethods' -and $targetType -eq 'WeaponSelector') { $targetName = 'Initialize' }
             }
         }
         $targets = @($types[$targetType].Methods | Where-Object Name -EQ $targetName)
-        if ($patch.Name -eq 'F117FixedJammerSelectorPatch') {
-            $targets = @($targets | Where-Object { 'HardpointSet' -in $_.Parameters.ParameterType.FullName })
-        }
         if (!$targets.Count) { $failures.Add("Missing Harmony target: $($patch.Name) => ${targetType}.${targetName}") }
-        elseif ($targets.Count -gt 1 -and $patch.Name -ne 'F117FixedJammerSelectorPatch') { $failures.Add("Ambiguous Harmony target: ${targetType}.${targetName}") }
+        elseif ($targets.Count -gt 1) { $failures.Add("Ambiguous Harmony target: ${targetType}.${targetName}") }
         foreach ($target in $targets) {
             foreach ($hook in @($patch.Methods | Where-Object { $_.Name -in @('Prefix', 'Postfix') })) {
                 foreach ($parameter in $hook.Parameters) {

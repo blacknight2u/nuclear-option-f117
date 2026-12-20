@@ -16,7 +16,7 @@
   ],
   "artifact": {
     "fileName": "F117Nighthawk.dll",
-    "version": "0.7.0",
+    "version": "0.8.0",
     "category": "release",
     "type": "plugin",
     "gameVersion": "0.35.2",

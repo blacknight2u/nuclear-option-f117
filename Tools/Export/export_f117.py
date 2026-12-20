@@ -1,17 +1,11 @@
-"""Author the stock Cricket tactical-screen atlas on the three F-117 displays.
+"""Export F117_Production_Master.blend to the Unity FBX.
 
-Nuclear Option renders the Cricket tactical UI into one 1024x512 atlas.  Its
-native COIN_targetScreen mesh assigns a different atlas rectangle to the main
-camera/radar, engine instruments, and basic flight instruments.  Mapping the
-complete 2:1 atlas onto every F-117 screen crushes all four panels together.
-
-The F-117 center screen receives the native main camera/radar rectangle without
-rotation.  The two instrument regions appear 90 degrees clockwise relative to
-the F-117's physical side screens, so their UV axes must apply the visual
-inverse: screen-up samples atlas-left and screen-right samples atlas-up.
-Each rectangle is center-cropped only enough to match the modeled screen's
-physical aspect ratio, so the image is not stretched.  All non-MFD UVs and
-geometry remain untouched.
+Run in Blender with the master file loaded. It authors the damage sections, maps
+the three cockpit screens to their camera, flight and engine regions of the
+game's tactical-screen texture, and saves the master file. It then writes the FBX
+(default: Models/F117_Production.fbx in the mod folder under
+UnityAuthoring/Assets/Blueprinter/Mods, or --output) from a clean copy and checks
+that the FBX holds no local file paths.
 """
 
 import argparse
@@ -45,7 +39,8 @@ from semantic_clean_fbx import (
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 MASTER_PATH = REPOSITORY_ROOT / "F117_Production_Master.blend"
-DEFAULT_FBX_PATH = REPOSITORY_ROOT / "UnityAuthoring" / "Assets" / "F117" / "Models" / "F117_Production.fbx"
+DEFAULT_FBX_PATH = (REPOSITORY_ROOT / "UnityAuthoring" / "Assets" / "Blueprinter" / "Mods"
+                    / "blacknight2u.f117a.nighthawk.nobp" / "Models" / "F117_Production.fbx")
 EXPORT_ROOT = "F117_Production"
 COCKPIT_MESH = "F117_Cockpit_Mesh"
 ATLAS_PIXEL_ASPECT = 2.0  # 1024 x 512, verified from the installed game asset.

@@ -22,7 +22,11 @@ function Add-Schema($types, [string]$assemblyName) {
     }
 }
 $managed = Join-Path $GameDir 'NuclearOption_Data\Managed'
-foreach ($path in @(Get-ChildItem -LiteralPath $managed -File | Where-Object { $_.Name -eq 'Assembly-CSharp.dll' -or $_.Name -eq 'Mirage.dll' -or $_.Name -like 'UnityEngine*.dll' })) {
+# TextMeshPro and URP: the toolkit-built aircraft file (0.8.0 on) serializes their components
+# (cockpit text, camera and light data) and patches their members.
+foreach ($path in @(Get-ChildItem -LiteralPath $managed -File | Where-Object {
+            $_.Name -eq 'Assembly-CSharp.dll' -or $_.Name -eq 'Mirage.dll' -or $_.Name -like 'UnityEngine*.dll' -or
+            $_.Name -eq 'Unity.TextMeshPro.dll' -or $_.Name -like 'Unity.RenderPipelines.*.Runtime.dll' })) {
     $assembly = [Mono.Cecil.AssemblyDefinition]::ReadAssembly($path.FullName)
     try { Add-Schema $assembly.MainModule.Types $assembly.Name.Name }
     finally { $assembly.Dispose() }

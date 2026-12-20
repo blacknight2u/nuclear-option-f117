@@ -8,13 +8,29 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "Build/source-assets.json"
+PACKAGE = "UnityAuthoring/Packages/local.f117.authoring"
+MOD = "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp"
+BUILDER = ROOT / PACKAGE / "Editor/F117Builder.cs"
+# The folders .gitignore tracks under UnityAuthoring. The rest of a Blueprinter project is not ours.
+ASSET_FOLDERS = ("UnityAuthoring/Assets/F117Authoring", "UnityAuthoring/Assets/F117Source", MOD)
+# Written by every build and ignored by .gitignore.
+BUILD_OUTPUT = (MOD + "/Generated", MOD + "/Skin", MOD + "/modinfo.json", "UnityAuthoring/Assets/F117Source/Reports")
+SUFFIXES = {".fbx", ".png", ".webm", ".json", ".meta"}
+
+
+def authored(path):
+    relative = path.relative_to(ROOT).as_posix()
+    return (path.is_file() and path.suffix.lower() in SUFFIXES
+            and not any(relative in (out, out + ".meta") or relative.startswith(out + "/") for out in BUILD_OUTPUT))
 
 
 def asset_paths():
     assets = [ROOT / "F117_Production_Master.blend"]
-    assets.extend(p for p in (ROOT / "UnityAuthoring/Assets/F117").rglob("*")
-                  if p.is_file() and "Generated" not in p.parts
-                  and p.suffix.lower() in {".fbx", ".png", ".meta"})
+    candidates = list((ROOT / PACKAGE).rglob("*"))
+    for folder in ASSET_FOLDERS:
+        candidates.append(ROOT / (folder + ".meta"))
+        candidates.extend((ROOT / folder).rglob("*"))
+    assets.extend(p for p in candidates if authored(p))
     # pathlib sorts case-insensitively on Windows and case-sensitively on Linux.
     # Sort the portable strings so checkout platform cannot change the inventory.
     return sorted(assets, key=lambda path: path.relative_to(ROOT).as_posix())
@@ -26,7 +42,7 @@ def record(path):
         if prefix.startswith(b"version https://git-lfs.github.com/spec/"):
             raise ValueError(f"Git LFS pointer instead of asset: {path.relative_to(ROOT)}; run git lfs pull")
         stream.seek(0)
-        if path.suffix.lower() == ".meta":
+        if path.suffix.lower() in {".meta", ".json"}:
             # Git checkout may use CRLF on Windows and LF on the CI host.
             data = stream.read().replace(b"\r\n", b"\n")
             return {"path": path.relative_to(ROOT).as_posix(), "normalization": "lf",
@@ -53,7 +69,7 @@ def main():
     version = ET.parse(ROOT / "Plugin/F117Nighthawk.csproj").findtext("PropertyGroup/Version")
     metadata = json.loads((ROOT / "Package/blacknight2u.f117a.nighthawk/meta.json").read_text(encoding="utf-8-sig"))
     plugin = (ROOT / "Plugin/Plugin.cs").read_text(encoding="utf-8-sig")
-    builder = (ROOT / "UnityAuthoring/Assets/F117/Editor/F117Builder.cs").read_text(encoding="utf-8-sig")
+    builder = BUILDER.read_text(encoding="utf-8-sig")
     if not (metadata["artifact"]["version"] == version == re.search(r'PluginVersion = "([^"]+)"', plugin)[1]
             == re.search(r'const string Version = "([^"]+)"', builder)[1]):
         raise ValueError("Package, plugin, project and builder versions disagree")

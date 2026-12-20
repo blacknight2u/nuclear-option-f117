@@ -74,6 +74,7 @@ public sealed class Probe : BaseUnityPlugin
         lines.Add(FixtureBody.DescribeInactiveBodies());
         ApproachControlChecks.Run(original, lines);
         AutomaticChuteChecks.Run(original, lines);
+        StockDisplayChecks.Run(definition, original, lines);
         var sets = original.weaponManager.hardpointSets;
         var bays = sets.Where(set => set.name == "Left Weapon Bay" || set.name == "Right Weapon Bay").ToArray();
         bool pack = Encyclopedia.WeaponLookup.ContainsKey(Keys[0]);
@@ -85,13 +86,14 @@ public sealed class Probe : BaseUnityPlugin
                 "Wrong optional mount count in " + bay.name);
         var parameters = definition.aircraftParameters;
         Require(Mathf.Approximately(parameters.DefaultFuelLevel, .25f), "Default fuel is not 25%");
-        Require(parameters.StandardLoadouts.Length == (pack ? 29 : 19), "Wrong preset count: " + parameters.StandardLoadouts.Length);
+        // 19 presets with the jammer + 2 dense no-jammer presets; the optional pack adds 10.
+        Require(parameters.StandardLoadouts.Length == (pack ? 31 : 21), "Wrong preset count: " + parameters.StandardLoadouts.Length);
         int[] optionCounts = sets.Select(set => set.weaponOptions.Count).ToArray();
         int defaultMountCount = parameters.DefaultPlayerLoadout.mounts.Count;
         Require(defaultMountCount == sets.Length, "Default loadout does not cover every station");
         var indexSnapshot = Encyclopedia.WeaponLookup.ToDictionary(pair => pair.Key, pair => ((INetworkDefinition)pair.Value).LookupIndex);
         AccessTools.Method(integration, "Register").Invoke(null, null);
-        Require(parameters.StandardLoadouts.Length == (pack ? 29 : 19) && parameters.DefaultPlayerLoadout.mounts.Count == defaultMountCount,
+        Require(parameters.StandardLoadouts.Length == (pack ? 31 : 21) && parameters.DefaultPlayerLoadout.mounts.Count == defaultMountCount,
             "Repeated registration duplicated presets");
         Require(sets.Select(set => set.weaponOptions.Count).SequenceEqual(optionCounts), "Repeated registration duplicated mounts");
         Require(indexSnapshot.All(pair => ((INetworkDefinition)Encyclopedia.WeaponLookup[pair.Key]).LookupIndex == pair.Value),
@@ -108,10 +110,11 @@ public sealed class Probe : BaseUnityPlugin
                 Require(Encyclopedia.WeaponLookup[mount.jsonKey] == mount && ((INetworkDefinition)mount).LookupIndex.HasValue,
                     "Preset cannot resolve its original weapon identity");
             }
-            Require(preset.loadout.mounts.Any(m => m.WeaponMount != null && m.WeaponMount.jsonKey == "JammingPod1"), "Preset lost fixed jammer");
         }
-        lines.Add("PASS presets, original registry identities, fixed jammer and idempotent registration");
+        // The jammer station, the dense no-jammer station and the pod's mass/cost are checked in JammerStationChecks.
+        lines.Add("PASS presets (" + parameters.StandardLoadouts.Length + "), original registry identities and idempotent registration");
         lines.Add("PASS 25% default fuel and all " + parameters.StandardLoadouts.Length + " preset fuel levels");
+        JammerStationChecks.Run(original, parameters, lines);
         var laser = original.GetComponentInChildren<LaserDesignator>(true);
         Require(laser != null && (int)F(laser, "maxTargets") == 1 && (float)F(laser, "range") == 20000f,
             "Built-in laser designator changed");
