@@ -24,8 +24,30 @@ namespace Blacknight2u.F117Nighthawk
             { Pgm, 1 }, { Pyre4, 4 }, { Pyre6, 6 }, { Jester, 2 },
             { Atlatl, 4 }, { Broadsword, 3 }, { Gladius, 2 }
         };
-        // The aircraft file's stations: 0 left bay, 1 right bay, 2 internal jammer, 3 dense bays.
-        private const int StationCount = 4;
+        private sealed class DenseSpec
+        {
+            internal readonly string Weapon, Role;
+            internal readonly string[] Keys;
+            internal readonly int[] Counts;
+            internal DenseSpec(string weapon, string role, string[] keys, int[] counts)
+            {
+                Weapon = weapon; Role = role; Keys = keys; Counts = counts;
+            }
+        }
+        // The pack's own denser mounts, for the extended bays only (jammer out). Densest first;
+        // the first that fits one bay is offered on both, with a preset that loads only those two.
+        // Pyre (x6), Broadsword (x3) and Gladius (x2) have no denser mount in the pack.
+        private static readonly DenseSpec[] DenseMounts =
+        {
+            new DenseSpec("Atlatl", "Standoff", new[] { "Aryx_SmallCruiseMissile1_Octo_Internal" }, new[] { 8 }),
+            new DenseSpec("Jester", "Laser Strike", new[] { "Aryx_HeavyRocket1_x4", "Aryx_HeavyRocket1_x3" }, new[] { 4, 3 }),
+            new DenseSpec("PGM-400LR", "Stealth Strike", new[] { "aryx_glidebomb400_double_internal" }, new[] { 2 })
+        };
+        // Jammer-out envelope per socket, the same limits as the aircraft file's own racks.
+        private static readonly Vector3 JammerOutSize = new Vector3(0.87f, 0.84f, 4.64f);
+        // The aircraft file's stations: 0 left bay, 1 right bay, 2 internal jammer,
+        // 3 left bay extended, 4 right bay extended.
+        private const int StationCount = 5;
         private const int JammerStationIndex = 2;
         private const string JammingPodKey = "F117_JammingPod";
         private static bool reportedNoPresets;
@@ -51,8 +73,10 @@ namespace Blacknight2u.F117Nighthawk
                 return;
             int left = Array.FindIndex(sets, set => set != null && set.name == "Left Weapon Bay");
             int right = Array.FindIndex(sets, set => set != null && set.name == "Right Weapon Bay");
-            if (left < 0 || right < 0 ||
-                !Plugin.IsF117InternalWeaponSet(sets[left]) || !Plugin.IsF117InternalWeaponSet(sets[right]))
+            int leftExtended = Array.FindIndex(sets, set => set != null && set.name == F117BayCapacity.LeftExtendedStationName);
+            int rightExtended = Array.FindIndex(sets, set => set != null && set.name == F117BayCapacity.RightExtendedStationName);
+            int[] stations = { left, right, leftExtended, rightExtended };
+            if (stations.Any(index => index < 0 || !Plugin.IsF117InternalWeaponSet(sets[index])))
                 return;
 
             var available = new Dictionary<string, WeaponMount>(StringComparer.Ordinal);
@@ -60,13 +84,14 @@ namespace Blacknight2u.F117Nighthawk
             {
                 if (!Encyclopedia.WeaponLookup.TryGetValue(candidate.Key, out WeaponMount mount))
                     continue; // Optional pack, including versions with fewer mounts.
-                if (!ValidateMount(mount, candidate.Value, out string reason))
+                if (!ValidateMount(mount, candidate.Value, BaySize - Vector3.one * 0.02f, out string reason))
                 {
                     Plugin.Log.LogWarning("F-117 skipped Aryx mount '" + candidate.Key + "': " + reason);
                     continue;
                 }
                 available.Add(candidate.Key, mount);
                 Supported.Add(mount);
+                // Normal bays only: the extended bays list just the larger racks.
                 foreach (int index in new[] { left, right })
                     if (!sets[index].weaponOptions.Contains(mount))
                         sets[index].weaponOptions.Add(mount);
@@ -106,7 +131,7 @@ namespace Blacknight2u.F117Nighthawk
                     standards.Any(standard => standard != null && standard.Name == preset[0]))
                     continue;
                 // One mount per hardpoint set, as the native weapon manager requires: both bays
-                // armed, the jammer pod on its station, the dense bays Empty.
+                // armed, the jammer pod on its station, the extended bays Empty.
                 List<Loadout.Mount> mounts = Enumerable.Repeat(Loadout.Mount.Empty, sets.Length).ToList();
                 mounts[left] = Loadout.Mount.FromWeaponMountSafe(leftMount);
                 mounts[right] = Loadout.Mount.FromWeaponMountSafe(rightMount);
@@ -114,12 +139,43 @@ namespace Blacknight2u.F117Nighthawk
                 standards.Add(new StandardLoadout { Name = preset[0], FuelRatio = Plugin.DefaultFuelRatio, loadout = new Loadout(mounts) });
                 added++;
             }
+            int dense = 0;
+            foreach (DenseSpec spec in DenseMounts)
+            {
+                for (int i = 0; i < spec.Keys.Length; i++)
+                {
+                    if (!Encyclopedia.WeaponLookup.TryGetValue(spec.Keys[i], out WeaponMount mount))
+                        continue;
+                    if (!ValidateMount(mount, spec.Counts[i], JammerOutSize, out string reason))
+                    {
+                        Plugin.Log.LogInfo("F-117 Aryx mount '" + spec.Keys[i] + "' not used for the extended bays: " + reason);
+                        continue;
+                    }
+                    Supported.Add(mount);
+                    foreach (int index in new[] { leftExtended, rightExtended })
+                        if (!sets[index].weaponOptions.Contains(mount))
+                            sets[index].weaponOptions.Add(mount);
+                    dense++;
+                    string name = (spec.Counts[i] * 2) + "× " + spec.Weapon + " — " + spec.Role;
+                    if (sets.Length == StationCount && !standards.Any(standard => standard != null && standard.Name == name))
+                    {
+                        // Jammer out: only the two extended bays are loaded, one rack each.
+                        List<Loadout.Mount> mounts = Enumerable.Repeat(Loadout.Mount.Empty, sets.Length).ToList();
+                        mounts[leftExtended] = Loadout.Mount.FromWeaponMountSafe(mount);
+                        mounts[rightExtended] = Loadout.Mount.FromWeaponMountSafe(mount);
+                        standards.Add(new StandardLoadout { Name = name, FuelRatio = Plugin.DefaultFuelRatio, loadout = new Loadout(mounts) });
+                        added++;
+                    }
+                    break;
+                }
+            }
             parameters.StandardLoadouts = standards.ToArray();
-            Plugin.Log.LogInfo("F-117 optional Aryx integration: " + available.Count + " mounts, " +
+            Plugin.Log.LogInfo("F-117 optional Aryx integration: " + available.Count + " mounts, " + dense +
+                " denser extended-bay mounts, " +
                 added + " new presets. The original weapon definitions and network IDs are retained.");
         }
 
-        private static bool ValidateMount(WeaponMount mount, int expectedCount, out string reason)
+        private static bool ValidateMount(WeaponMount mount, int expectedCount, Vector3 maxSize, out string reason)
         {
             reason = "missing weapon, prefab or registered network identity";
             if (mount == null || mount.prefab == null || mount.info == null ||
@@ -133,8 +189,7 @@ namespace Blacknight2u.F117Nighthawk
                 return false;
             reason = "mount exceeds the internal bay envelope (including clearance)";
             if (!TryMeasure(mount.prefab.transform, mount.prefab.transform, out Bounds bounds) ||
-                bounds.size.x > BaySize.x - 0.02f || bounds.size.y > BaySize.y - 0.02f ||
-                bounds.size.z > BaySize.z - 0.02f)
+                bounds.size.x > maxSize.x || bounds.size.y > maxSize.y || bounds.size.z > maxSize.z)
                 return false;
             reason = null;
             return true;

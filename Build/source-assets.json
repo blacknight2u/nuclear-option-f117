@@ -279,8 +279,8 @@
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_5_albedo.png",
-      "bytes": 952777,
-      "sha256": "d3f485d523bdcbb85264b86a4ef7cb63d042974aea54e9e9d2ffbb1e5bf6f551"
+      "bytes": 821282,
+      "sha256": "4026cbc673b083fa34f8ea19fd2a74eea97697312084eda0c739f8dd94fb310d"
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_5_albedo.png.meta",
@@ -510,8 +510,8 @@
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1.png",
-      "bytes": 555126,
-      "sha256": "9dad264e0ae622151ffd946bbb25e85ac9b7271903fb8c8ffe5a78948d468eac"
+      "bytes": 2208864,
+      "sha256": "15819e245fa290b9b6917b6ce62de67ff9ab1019b3da8f00f45ac74ab36eea0e"
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1.png.meta",
@@ -521,8 +521,8 @@
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1_emis.png",
-      "bytes": 105570,
-      "sha256": "c4f7a489ee7355402875c77e7ee0b955a69936d3828d40a47cdbd3f5e0abb021"
+      "bytes": 427396,
+      "sha256": "0c53b72ca0e7ad8ec2ccf38b74c075bcd160e377d000fb708146dc2d1ae75be1"
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1_emis.png.meta",
@@ -532,8 +532,8 @@
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1_green_emis.png",
-      "bytes": 100699,
-      "sha256": "94beccb4dd48391693477c7f9595198ef4db4b57d73779b1f6a4277fe4a86a35"
+      "bytes": 1838500,
+      "sha256": "51c90b27aeebc7de048143e257d59f3c4a902a7fac65469711437caf89783745"
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1_green_emis.png.meta",
@@ -543,8 +543,8 @@
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1_white_emis.png",
-      "bytes": 100234,
-      "sha256": "16e25eef94a3649c947dbbe6d9cf7970f42f221209c22e8346ab356e659f2476"
+      "bytes": 1842356,
+      "sha256": "1bd3c9e354836f32cb360bf04eb679555e77fb9ffe796518da677306a0294216"
     },
     {
       "path": "UnityAuthoring/Assets/Blueprinter/Mods/blacknight2u.f117a.nighthawk.nobp/Textures/f117_int_decal_1_white_emis.png.meta",

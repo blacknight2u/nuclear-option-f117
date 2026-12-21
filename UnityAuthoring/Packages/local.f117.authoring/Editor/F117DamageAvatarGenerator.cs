@@ -19,11 +19,13 @@ public static class F117DamageAvatarGenerator
     private const string BuiltPrefabPath = F117Blueprinter.GeneratedRoot + "/F117A_Nighthawk.prefab";
     private const string BackgroundPath = F117NativeUi.DamagePath;
     private const string OutputRoot = F117NativeUi.DamageSectionsRoot;
-    private const int OutputSize = 256;
+    private const int OutputSize = 512;
     private const int Supersample = 4;
-    private const int Margin = 6;
+    // Margin and outline width were tuned on a 256 px image; they scale with it.
+    private const int Margin = 6 * OutputSize / 256;
+    private const int OutlineWidth = OutputSize / 256;
     private const float MinimumProjectedTriangleArea = 0.0000001f;
-    // Status-display units per image pixel: the 256 px image fills the 260 x 260 status root.
+    // Status-display units per image pixel: the image fills the 260 x 260 status root.
     private const float StatusUnitsPerPixel = 260f / OutputSize;
 
     // Engine installation relative to the centre of the engine part's box collider (the F404 core),
@@ -258,12 +260,17 @@ public static class F117DamageAvatarGenerator
         return pixels;
     }
 
+    // The pixels up to OutlineWidth away along each axis (-1 past the edge), so outlines keep the
+    // same width on screen at any OutputSize.
     private static IEnumerable<int> Neighbours(int x, int y)
     {
-        yield return x + 1 < OutputSize ? y * OutputSize + x + 1 : -1;
-        yield return x > 0 ? y * OutputSize + x - 1 : -1;
-        yield return y + 1 < OutputSize ? (y + 1) * OutputSize + x : -1;
-        yield return y > 0 ? (y - 1) * OutputSize + x : -1;
+        for (int d = 1; d <= OutlineWidth; d++)
+        {
+            yield return x + d < OutputSize ? y * OutputSize + x + d : -1;
+            yield return x - d >= 0 ? y * OutputSize + x - d : -1;
+            yield return y + d < OutputSize ? (y + d) * OutputSize + x : -1;
+            yield return y - d >= 0 ? (y - d) * OutputSize + x : -1;
+        }
     }
 
     private static int[] Downsample(byte[] high)

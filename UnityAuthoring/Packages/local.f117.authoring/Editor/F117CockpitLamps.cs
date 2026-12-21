@@ -8,8 +8,8 @@ using static F117AuthoringUtil;
 // Where the pilot sees the two cockpit warning lamps that F117StockSystems.InstallWarningLights
 // makes (missile warning: CockpitWarningLight material; terrain warning: TerrainWarningLight).
 // Stock cockpits have small lamps on the glare shield in the pilot's forward view. The F-117's
-// HUD base is that place: a flat face just under the HUD, about 8.4 degrees below the boresight in
-// the default view. Each lamp is found by casting a ray from the cockpit eye at its direction onto
+// HUD base is that place: a flat face just under the HUD, about 12.3 degrees below the boresight in
+// the default view (eye at 1.42 m). Each lamp is found by casting a ray from the cockpit eye at its direction onto
 // the cockpit mesh, and laid flush on the face it hits (3 mm proud, facing the eye), missile lamp
 // left of the centre line, terrain lamp right. Only the lamps' place and their quad size change;
 // the lamps, materials and the CockpitWarningLights wiring stay as F117StockSystems made them.
@@ -19,7 +19,9 @@ internal static class F117CockpitLamps
 {
     private const string EyeName = "F117_CockpitViewPoint";
     private const string CockpitBodyName = "F117_Cockpit_Mesh";
-    private const float Elevation = -8.44f;   // degrees below the boresight
+    // Degrees below the boresight, from the raised eye (y 1.42, z 5.2) to the face point
+    // (y 1.3260, z 5.6308). Was -8.44 from the 1.39 m eye; same physical spot.
+    private const float Elevation = -12.30f;
     private const float Azimuth = 1.66f;      // degrees either side of the centre line
     private const float LampWidth = 0.020f;
     private const float LampHeight = 0.009f;

@@ -46,13 +46,13 @@ internal static class AutomaticChuteChecks
         Require((bool)Get(controller, "stealthAvailable") && bays.Length == 2 &&
             bays.All(bay => bay.Length > 0 && bay.All(listed.Contains)) && !bays[0].Intersect(bays[1]).Any(),
             "stealth did not find two weapon bays from the hardpoint door lists");
-        // The dense no-jammer set (set 3) fires through the same two bays: each of its hardpoints lists one bay's doors.
-        var dense = aircraft.weaponManager.hardpointSets.Length > 3 ? aircraft.weaponManager.hardpointSets[3] : null;
+        // The extended sets (3 left, 4 right) fire through the same bays: each one's hardpoint lists one whole bay's doors.
+        var sets = aircraft.weaponManager.hardpointSets;
         Func<Hardpoint, int> bayOf = hardpoint => hardpoint.bayDoors == null || hardpoint.bayDoors.Length == 0 ? -1
-            : hardpoint.bayDoors.All(bays[0].Contains) ? 0 : hardpoint.bayDoors.All(bays[1].Contains) ? 1 : -1;
-        Require(dense != null && dense.hardpoints.Count == 2 && bayOf(dense.hardpoints[0]) >= 0 && bayOf(dense.hardpoints[1]) >= 0 &&
-            bayOf(dense.hardpoints[0]) != bayOf(dense.hardpoints[1]),
-            "the dense set's two hardpoints do not each fire through one of the two weapon bays");
+            : new HashSet<BayDoor>(hardpoint.bayDoors).SetEquals(bays[0]) ? 0 : new HashSet<BayDoor>(hardpoint.bayDoors).SetEquals(bays[1]) ? 1 : -1;
+        Require(sets.Length == 5 && sets[3].hardpoints.Count == 1 && sets[4].hardpoints.Count == 1 &&
+            bayOf(sets[3].hardpoints[0]) == 0 && bayOf(sets[4].hardpoints[0]) == 1,
+            "the extended sets' hardpoints do not each open one whole weapon bay");
         string stealth = CheckStealthSignature(type, controller, aircraft, bays);
         var chute = copy.GetComponentsInChildren<Transform>(true).First(item => item.name == "F117_DragChute");
         var fullScale = (Vector3)Get(controller, "chuteFullScale");
@@ -115,7 +115,7 @@ internal static class AutomaticChuteChecks
         Require(!deployed(), "spent chute redeployed after another touchdown");
         lines.Add("PASS automatic chute: airborne -> mains -> nose deploys without brakes; taxi excluded; jettison and single-use retained; " +
             "chute BayDoors held open while deployed and released at jettison; two weapon bays from the hardpoint door lists " +
-            "(the dense set fires through both); " + stealth);
+            "(the extended sets fire through the same bays); " + stealth);
 
         Action arm = () => { reset(); Set(controller, "wasAirborne", true); };
         arm();

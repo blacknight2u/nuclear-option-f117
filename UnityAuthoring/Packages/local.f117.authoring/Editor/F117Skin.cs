@@ -369,7 +369,7 @@ internal static class F117Skin
         if (page == 0)
             return Group.Keep;
         Transform t = renderer.transform;
-        if (renderer.name == "F117_Canopy_Mesh" && page == 1)
+        if (renderer.name == F117AircraftAssembler.CanopyFrameName && page == 1)
             return Group.Skin;
         // The main-gear door linkage meshes (F117_Gear_<Side>_DoorPart_00x) hang under
         // F117_GearDoor_<Side>_Outer_Frame/_Outer_Rod but are gear accessories: only the door's own

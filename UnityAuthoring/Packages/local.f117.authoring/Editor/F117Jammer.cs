@@ -21,9 +21,11 @@ using static F117AuthoringUtil;
 //     hardpoint puts them back on the same part, so with the pod the aircraft weighs and balances
 //     exactly as it always did; set to Empty it is 136 kg lighter.
 //   - it is internal: drag, emptyDrag, RCS and emptyRCS are all 0 on the mount itself.
-//   - the reason to remove it: with the pod and both bays Empty, the fourth set (dense bays) takes
-//     the denser stock bay packs; the no-jammer presets load only that set, so the AI still has
-//     valid presets when a faction restricts F117_JammingPod (Loadout.AllowedByHQ, by asset name).
+//   - the reason to remove it: sets 3 and 4, "Left/Right Weapon Bay Extended", load one bay each
+//     with a larger pack. Each precludes its own bay and the jammer, and they preclude it back, so
+//     the game greys the blocked side in the hangar and editor and the server empties it. The
+//     extended presets load only sets 3 and 4, so the AI still has valid presets when a faction
+//     restricts F117_JammingPod (Loadout.AllowedByHQ, by asset name).
 //
 // The pod model is an external store (a 4.1 m capsule hanging 0.37 m below its socket). The socket
 // sits at the aircraft origin inside the central body's collision box and is scaled to 1/1000, so
@@ -49,15 +51,25 @@ internal static class F117Jammer
     // Third set, as in every published version: saved hangar loadouts and mission loadouts are
     // stored by set index.
     internal const int StationIndex = 2;
-    internal const int HardpointSetCount = 4;
-    // Fourth set: the dense bay loads that only fit without the jammer (stock Multirole1 bay packs,
-    // two per bay). It shares the bays' sockets and doors, so it and sets 0-2 preclude each other
-    // both ways, like the stock FastBomber1 combined bay. Listed after the jammer so sets 0-2 keep
-    // their saved meaning. Its name must not start with Left/Right (F117Hinges.BayDoorList).
-    internal const int DenseStationIndex = 3;
-    internal const string DenseStationName = "Dense Bays (no jammer)";
-    internal static readonly int[] DenseStationPrecludes = { 0, 1, StationIndex };
-    internal static readonly int[] PrecludedByDenseStation = { DenseStationIndex };
+    internal const int HardpointSetCount = 5;
+    // Sets 3 and 4: the left and right bay with the larger extended mounts, on the bay's own
+    // socket, doors and diagram slot. Listed after the jammer so sets 0-2 keep their saved meaning.
+    internal const int LeftExtendedIndex = 3;
+    internal const int RightExtendedIndex = 4;
+    internal static readonly string[] BayNames = { "Left Weapon Bay", "Right Weapon Bay" };
+    internal static readonly string[] ExtendedNames = { "Left Weapon Bay Extended", "Right Weapon Bay Extended" };
+    // precludingHardpointSets per set. The game greys only the set that lists a loaded one
+    // (HardpointSet.BlockedByOtherHardpoint), so every pair is listed both ways.
+    internal static readonly int[][] Preclusions =
+    {
+        new[] { LeftExtendedIndex },
+        new[] { RightExtendedIndex },
+        new[] { LeftExtendedIndex, RightExtendedIndex },
+        new[] { 0, StationIndex },
+        new[] { 1, StationIndex }
+    };
+    // The extended set of bay 0 or 1.
+    internal static int ExtendedIndex(int bay) => bay == 0 ? LeftExtendedIndex : RightExtendedIndex;
     // Hardpoint.HardpointIndex -1 keeps the station off the cockpit station diagram (PylonIndicator).
     // Only WeaponManager.RegisterWeapon and PylonIndicator read it.
     internal const int HardpointIndex = -1;
@@ -147,9 +159,10 @@ internal static class F117Jammer
         SetString(set, "SymmetryName", string.Empty);
         Set(set, "SymmetryWithPrev", false);
         SerializedProperty preclusions = Require(set, "precludingHardpointSets");
-        preclusions.arraySize = PrecludedByDenseStation.Length;
-        for (int index = 0; index < PrecludedByDenseStation.Length; index++)
-            preclusions.GetArrayElementAtIndex(index).intValue = PrecludedByDenseStation[index];
+        int[] precluded = Preclusions[StationIndex];
+        preclusions.arraySize = precluded.Length;
+        for (int index = 0; index < precluded.Length; index++)
+            preclusions.GetArrayElementAtIndex(index).intValue = precluded[index];
         // Empty first, as in every stock option list (SavedWeaponMount searches from index 1).
         SerializedProperty options = Require(set, "weaponOptions");
         options.arraySize = 2;
@@ -197,16 +210,20 @@ internal static class F117Jammer
             yield return "WeaponManager has " + sets.arraySize + " hardpoint sets, expected " + HardpointSetCount;
             yield break;
         }
-        foreach (string problem in DenseStationProblems(sets, centralPart))
-            yield return problem;
+        for (int bay = 0; bay < 2; bay++)
+            foreach (string problem in ExtendedStationProblems(sets, bay, centralPart))
+                yield return problem;
+        for (int blocker = 0; blocker < Preclusions.Length; blocker++)
+            foreach (int blocked in Preclusions[blocker])
+                if (!Preclusions[blocked].Contains(blocker))
+                    yield return "hardpoint set " + blocker + " precludes set " + blocked + " but not the other way round";
         for (int other = 0; other < sets.arraySize; other++)
         {
+            int[] expected = Preclusions[other];
+            if (!SamePreclusions(Require(sets.GetArrayElementAtIndex(other), "precludingHardpointSets"), expected))
+                yield return "hardpoint set " + other + " does not preclude exactly [" + string.Join(",", expected) + "]";
             if (other == StationIndex)
                 continue;
-            if (!SamePreclusions(Require(sets.GetArrayElementAtIndex(other), "precludingHardpointSets"),
-                    other == DenseStationIndex ? DenseStationPrecludes : PrecludedByDenseStation))
-                yield return "hardpoint set " + other + " does not preclude [" +
-                             string.Join(",", other == DenseStationIndex ? DenseStationPrecludes : PrecludedByDenseStation) + "]";
             SerializedProperty otherOptions = Require(sets.GetArrayElementAtIndex(other), "weaponOptions");
             for (int option = 0; option < otherOptions.arraySize; option++)
                 if (IsPod(otherOptions.GetArrayElementAtIndex(option).objectReferenceValue))
@@ -216,10 +233,8 @@ internal static class F117Jammer
         SerializedProperty set = sets.GetArrayElementAtIndex(StationIndex);
         if (Require(set, "name").stringValue != StationName)
             yield return "hardpoint set " + StationIndex + " is '" + Require(set, "name").stringValue + "', expected '" + StationName + "'";
-        if (Require(set, "SymmetryWithPrev").boolValue ||
-            !SamePreclusions(Require(set, "precludingHardpointSets"), PrecludedByDenseStation))
-            yield return "the jammer station is linked to another station or does not preclude only the dense bays (set " +
-                         DenseStationIndex + ")";
+        if (Require(set, "SymmetryWithPrev").boolValue)
+            yield return "the jammer station is linked to the previous station";
         SerializedProperty options = Require(set, "weaponOptions");
         if (options.arraySize != 2 || options.GetArrayElementAtIndex(0).objectReferenceValue != null ||
             !IsPod(options.GetArrayElementAtIndex(1).objectReferenceValue))
@@ -276,61 +291,63 @@ internal static class F117Jammer
             yield return "Aircraft.powerSupply is not the aircraft's PowerSupply (JammingPod draws from it)";
     }
 
-    // The dense station: two hardpoints on the bays' own sockets, each opening its bay's full door
-    // list (main door, rod and actuator nodes, copied by F117Hinges.Apply), on the central part,
-    // in the bays' station-diagram slots (WeaponManager.RegisterWeapon appends to a list per slot,
-    // and the dense station and the bays are never loaded together).
-    private static IEnumerable<string> DenseStationProblems(SerializedProperty sets, Component centralPart)
+    // An extended set: one hardpoint on its bay's socket, opening the bay's full door list (main
+    // door, rod and actuator nodes, copied by F117Hinges.Apply), on the central part, in the bay's
+    // station-diagram slot (the two sets never load together). Its options are Empty and then the
+    // extended mounts, each listed once and none of them a normal bay option.
+    private static IEnumerable<string> ExtendedStationProblems(SerializedProperty sets, int bay, Component centralPart)
     {
-        SerializedProperty set = sets.GetArrayElementAtIndex(DenseStationIndex);
-        if (Require(set, "name").stringValue != DenseStationName)
-            yield return "hardpoint set " + DenseStationIndex + " is '" + Require(set, "name").stringValue + "', expected '" +
-                         DenseStationName + "'";
+        int index = ExtendedIndex(bay);
+        SerializedProperty set = sets.GetArrayElementAtIndex(index);
+        if (Require(set, "name").stringValue != ExtendedNames[bay])
+            yield return "hardpoint set " + index + " is '" + Require(set, "name").stringValue + "', expected '" +
+                         ExtendedNames[bay] + "'";
         if (Require(set, "SymmetryWithPrev").boolValue)
-            yield return "the dense bay station is linked to the previous station";
+            yield return "hardpoint set " + index + " is linked to the previous station";
         SerializedProperty options = Require(set, "weaponOptions");
-        if (options.arraySize < 2 || options.GetArrayElementAtIndex(0).objectReferenceValue != null ||
-            Enumerable.Range(1, Math.Max(0, options.arraySize - 1)).Any(option =>
-                options.GetArrayElementAtIndex(option).objectReferenceValue == null ||
-                IsPod(options.GetArrayElementAtIndex(option).objectReferenceValue)))
-            yield return "the dense bay station must offer Empty then only game weapon mounts";
-        SerializedProperty hardpoints = Require(set, "hardpoints");
-        if (hardpoints.arraySize != 2)
+        UnityEngine.Object[] extended = Enumerable.Range(0, options.arraySize)
+            .Select(option => options.GetArrayElementAtIndex(option).objectReferenceValue).ToArray();
+        if (extended.Length != F117Builder.ExtendedOptionCount || extended.Length == 0 || extended[0] != null ||
+            extended.Skip(1).Any(mount => mount == null || IsPod(mount)))
+            yield return "hardpoint set " + index + " must offer Empty then " + (F117Builder.ExtendedOptionCount - 1) +
+                         " weapon mounts";
+        if (extended.Skip(1).Distinct().Count() != extended.Length - 1)
+            yield return "hardpoint set " + index + " lists a mount twice";
+        SerializedProperty bayOptions = Require(sets.GetArrayElementAtIndex(bay), "weaponOptions");
+        for (int option = 1; option < bayOptions.arraySize; option++)
         {
-            yield return "the dense bay station has " + hardpoints.arraySize + " hardpoints, expected 2 (left and right bay)";
+            UnityEngine.Object mount = bayOptions.GetArrayElementAtIndex(option).objectReferenceValue;
+            if (mount != null && extended.Contains(mount))
+                yield return "hardpoint set " + index + " repeats bay " + bay + "'s option " + mount.name;
+        }
+        SerializedProperty hardpoints = Require(set, "hardpoints");
+        SerializedProperty bayHardpoints = Require(sets.GetArrayElementAtIndex(bay), "hardpoints");
+        if (hardpoints.arraySize != 1 || bayHardpoints.arraySize != 1)
+        {
+            yield return "hardpoint set " + index + " and bay set " + bay + " must have one hardpoint each";
             yield break;
         }
-        for (int bay = 0; bay < 2; bay++)
-        {
-            SerializedProperty dense = hardpoints.GetArrayElementAtIndex(bay);
-            SerializedProperty bayHardpoint = Require(sets.GetArrayElementAtIndex(bay), "hardpoints").arraySize == 1
-                ? Require(sets.GetArrayElementAtIndex(bay), "hardpoints").GetArrayElementAtIndex(0)
-                : null;
-            string label = "dense bay hardpoint " + bay;
-            if (bayHardpoint == null)
-            {
-                yield return "bay set " + bay + " does not have exactly one hardpoint to share with the dense station";
-                continue;
-            }
-            if (Require(dense, "transform").objectReferenceValue == null ||
-                Require(dense, "transform").objectReferenceValue != Require(bayHardpoint, "transform").objectReferenceValue)
-                yield return label + " is not on bay " + bay + "'s socket";
-            if (Require(dense, "part").objectReferenceValue != centralPart)
-                yield return label + " is not on the central AeroPart";
-            SerializedProperty doors = Require(dense, "bayDoors");
-            SerializedProperty bayDoors = Require(bayHardpoint, "bayDoors");
-            if (doors.arraySize == 0 || doors.arraySize != bayDoors.arraySize ||
-                Enumerable.Range(0, doors.arraySize).Any(door =>
-                    doors.GetArrayElementAtIndex(door).objectReferenceValue != bayDoors.GetArrayElementAtIndex(door).objectReferenceValue))
-                yield return label + " does not open exactly bay " + bay + "'s door list";
-            if (Require(dense, "HardpointIndex").intValue != Require(bayHardpoint, "HardpointIndex").intValue)
-                yield return label + " has HardpointIndex " + Require(dense, "HardpointIndex").intValue + ", expected bay " + bay + "'s " +
-                             Require(bayHardpoint, "HardpointIndex").intValue;
-            if (Require(dense, "BuiltInWeapons").arraySize != 0 || Require(dense, "BuiltInTurrets").arraySize != 0 ||
-                Require(dense, "pylonOptions").arraySize != 0 ||
-                Require(dense, "Pylon").objectReferenceValue != null || Require(dense, "Plug").objectReferenceValue != null)
-                yield return label + " carries built-in weapons, turrets or pylon geometry";
-        }
+        SerializedProperty hardpoint = hardpoints.GetArrayElementAtIndex(0);
+        SerializedProperty bayHardpoint = bayHardpoints.GetArrayElementAtIndex(0);
+        string label = "hardpoint set " + index + "'s hardpoint";
+        if (Require(hardpoint, "transform").objectReferenceValue == null ||
+            Require(hardpoint, "transform").objectReferenceValue != Require(bayHardpoint, "transform").objectReferenceValue)
+            yield return label + " is not on bay " + bay + "'s socket";
+        if (Require(hardpoint, "part").objectReferenceValue != centralPart)
+            yield return label + " is not on the central AeroPart";
+        SerializedProperty doors = Require(hardpoint, "bayDoors");
+        SerializedProperty bayDoors = Require(bayHardpoint, "bayDoors");
+        if (doors.arraySize == 0 || doors.arraySize != bayDoors.arraySize ||
+            Enumerable.Range(0, doors.arraySize).Any(door =>
+                doors.GetArrayElementAtIndex(door).objectReferenceValue != bayDoors.GetArrayElementAtIndex(door).objectReferenceValue))
+            yield return label + " does not open exactly bay " + bay + "'s door list";
+        if (Require(hardpoint, "HardpointIndex").intValue != Require(bayHardpoint, "HardpointIndex").intValue)
+            yield return label + " has HardpointIndex " + Require(hardpoint, "HardpointIndex").intValue + ", expected bay " + bay +
+                         "'s " + Require(bayHardpoint, "HardpointIndex").intValue;
+        if (Require(hardpoint, "BuiltInWeapons").arraySize != 0 || Require(hardpoint, "BuiltInTurrets").arraySize != 0 ||
+            Require(hardpoint, "pylonOptions").arraySize != 0 ||
+            Require(hardpoint, "Pylon").objectReferenceValue != null || Require(hardpoint, "Plug").objectReferenceValue != null)
+            yield return label + " carries built-in weapons, turrets or pylon geometry";
     }
 
     private static bool SamePreclusions(SerializedProperty preclusions, int[] expected)
@@ -340,9 +357,10 @@ internal static class F117Jammer
     }
 
     // One loadout's _mounts, one entry per hardpoint set. A jammer preset (the 19 bay presets and the
-    // player default) preselects the pod and leaves the dense station Empty; a no-jammer preset
-    // leaves both bays and the jammer station Empty and loads the dense station. The caller states
-    // which kind the loadout is (F117Builder lists them in that order).
+    // player default) arms both bays with a normal mount, preselects the pod and leaves sets 3 and 4
+    // Empty; an extended preset leaves the bays and the jammer Empty and loads the same extended
+    // mount in sets 3 and 4. The caller states which kind the loadout is (F117Builder lists them in
+    // that order).
     internal static IEnumerable<string> LoadoutProblems(SerializedProperty mounts, string label, bool jammerPreset)
     {
         if (mounts == null || !mounts.isArray || mounts.arraySize != HardpointSetCount)
@@ -358,15 +376,17 @@ internal static class F117Jammer
                 yield return label + " does not arm both internal bays";
             if (!IsPod(MountAt(StationIndex)))
                 yield return label + " does not preselect " + MountKey + " on the jammer station";
-            if (MountAt(DenseStationIndex) != null)
-                yield return label + " loads the dense bay station alongside the bays";
+            if (MountAt(LeftExtendedIndex) != null || MountAt(RightExtendedIndex) != null)
+                yield return label + " loads an extended bay set alongside the bays";
         }
         else
         {
             if (MountAt(0) != null || MountAt(1) != null || MountAt(StationIndex) != null)
-                yield return label + " is a no-jammer preset but loads a bay or the jammer station";
-            if (MountAt(DenseStationIndex) == null || IsPod(MountAt(DenseStationIndex)))
-                yield return label + " does not load the dense bay station";
+                yield return label + " is an extended preset but loads a bay or the jammer station";
+            if (MountAt(LeftExtendedIndex) == null || IsPod(MountAt(LeftExtendedIndex)) ||
+                MountAt(RightExtendedIndex) != MountAt(LeftExtendedIndex))
+                yield return label + " does not load the same extended mount in sets " + LeftExtendedIndex + " and " +
+                             RightExtendedIndex;
         }
     }
 
@@ -408,9 +428,9 @@ internal static class F117Jammer
     // Read on the manifest inside the built .nobp (F117ContractValidator.BuiltManifestProblems).
     // The pod is a mod asset, so the station's option and every loadout refer to it inside the
     // bundle (no patch). The only JammingPod1 patches are the mount's own prefab and info, and the
-    // mount is in OpAddToEncyclopedia. The no-jammer presets patch their dense mount at set 3.
+    // mount is in OpAddToEncyclopedia. The extended presets patch their game mount at sets 3 and 4.
     internal static IEnumerable<string> ManifestProblems(IList<Blueprinter.AssetPatch> patches, IList<Blueprinter.Op> ops,
-        Blueprinter.LocationRef[] allUses, int jammerLoadoutCount, int noJammerLoadoutCount)
+        Blueprinter.LocationRef[] allUses, int jammerLoadoutCount, int extendedLoadoutCount)
     {
         Blueprinter.AssetPatch[] stock = (patches ?? new List<Blueprinter.AssetPatch>())
             .Where(patch => patch?.GameAsset?.asset != null &&
@@ -436,11 +456,17 @@ internal static class F117Jammer
         if (!listed)
             yield return "OpAddToEncyclopedia does not list the " + MountKey + " WeaponMount";
 
-        for (int index = jammerLoadoutCount; index < jammerLoadoutCount + noJammerLoadoutCount; index++)
+        for (int index = jammerLoadoutCount; index < jammerLoadoutCount + extendedLoadoutCount; index++)
         {
-            string dense = "StandardLoadouts[" + index + "].loadout._mounts[" + DenseStationIndex + "].WeaponMount";
-            if (!allUses.Any(use => use.memberPath == dense))
-                yield return "no-jammer preset " + index + " has no weapon patch at " + dense;
+            // The F-117's own racks are in the bundle, so their presets need no patch.
+            if (F117CustomRacks.IsCustom(F117Builder.ExtendedAssetNames[index - jammerLoadoutCount]))
+                continue;
+            foreach (int set in new[] { LeftExtendedIndex, RightExtendedIndex })
+            {
+                string member = "StandardLoadouts[" + index + "].loadout._mounts[" + set + "].WeaponMount";
+                if (!allUses.Any(use => use.memberPath == member))
+                    yield return "extended preset " + index + " has no weapon patch at " + member;
+            }
         }
         if (allUses.Any(use => (use.componentType ?? string.Empty).StartsWith("RadarJammer, ", StringComparison.Ordinal)))
             yield return "a RadarJammer countermeasure is patched; the jammer is the " + MountKey + " weapon";
@@ -460,10 +486,11 @@ internal static class F117Jammer
                "no drag, no RCS) on hardpoint set " + StationIndex +
                " '" + StationName + "' [Empty, " + MountKey + "], socket " + SocketName + " at the origin scaled " + SocketScale +
                ", HardpointIndex " + HardpointIndex + ", no doors; preselected in every jammer preset and removable; " +
-               PodPower.ToString("0") + "-unit draw from the aircraft bus; no RadarJammer. Dense bays: hardpoint set " +
-               DenseStationIndex + " '" + DenseStationName + "' on both bay sockets and doors, precludes [" +
-               string.Join(",", DenseStationPrecludes) + "], each other set precludes [" + string.Join(",", PrecludedByDenseStation) +
-               "]; no-jammer presets load only it";
+               PodPower.ToString("0") + "-unit draw from the aircraft bus; no RadarJammer. Extended bays: hardpoint sets " +
+               LeftExtendedIndex + " '" + ExtendedNames[0] + "' and " + RightExtendedIndex + " '" + ExtendedNames[1] +
+               "' on their bay's socket and doors, " + F117Builder.ExtendedOptionCount + " options each; preclusions " +
+               string.Join(" ", Preclusions.Select((sets, set) => set + ":[" + string.Join(",", sets) + "]")) +
+               "; extended presets load only sets " + LeftExtendedIndex + " and " + RightExtendedIndex;
     }
 
     // The F-117's own mount (the mod asset CreateMount writes).

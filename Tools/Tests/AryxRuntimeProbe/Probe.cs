@@ -16,6 +16,8 @@ public sealed class Probe : BaseUnityPlugin
     private static readonly string[] Keys = { "aryx_glidebomb400_single", "Aryx_FastAGM1_Internal_x4",
         "Aryx_FastAGM1_Internal_x6", "Aryx_HeavyRocket1_x2", "Aryx_SmallCruiseMissile1_Quad_Internal",
         "Aryx_LRIRM1_Triple_Internal", "Aryx_SRIRM1_Double" };
+    private static readonly string[] DenseKeys = { "Aryx_SmallCruiseMissile1_Octo_Internal", "Aryx_HeavyRocket1_x4",
+        "Aryx_HeavyRocket1_x3", "aryx_glidebomb400_double_internal" };
     private readonly List<string> lines = new List<string>();
     private readonly List<MountedMissile> launched = new List<MountedMissile>();
     private readonly List<Vector3> launchPositions = new List<Vector3>();
@@ -81,19 +83,36 @@ public sealed class Probe : BaseUnityPlugin
         lines.Add("Game " + Application.version + "; pack=" + pack);
         lines.Add("F117 module " + integration.Assembly.ManifestModule.ModuleVersionId);
         Require(bays.Length == 2, "Missing aircraft bays");
+        // The Aryx mounts go on both bays; its denser mounts on the two extended sets, which use the same sockets.
+        var extended = sets.Where(set => set.name == "Left Weapon Bay Extended" || set.name == "Right Weapon Bay Extended").ToArray();
+        Require(extended.Length == 2, "Missing extended weapon bay stations");
         foreach (var bay in bays)
             Require(bay.weaponOptions.Count(mount => mount != null && Keys.Contains(mount.jsonKey)) == (pack ? 7 : 0),
                 "Wrong optional mount count in " + bay.name);
+        Require(extended.All(set => !set.weaponOptions.Any(mount => mount != null && Keys.Contains(mount.jsonKey))),
+            "A normal Aryx mount is offered on an extended set");
+        // The pack's denser mounts that passed the jammer-out fit: both extended sets, never a bay, at most one per weapon.
+        var dense = extended[0].weaponOptions.Where(mount => mount != null && DenseKeys.Contains(mount.jsonKey)).ToList();
+        Require(extended[1].weaponOptions.Where(mount => mount != null && DenseKeys.Contains(mount.jsonKey)).SequenceEqual(dense),
+            "The two extended sets offer different denser Aryx mounts");
+        Require(bays.All(bay => !bay.weaponOptions.Any(mount => mount != null && DenseKeys.Contains(mount.jsonKey))),
+            "A denser Aryx mount is offered on a normal bay");
+        Require(dense.Count(mount => mount.jsonKey.StartsWith("Aryx_HeavyRocket1_", StringComparison.Ordinal)) <= 1,
+            "Two Jester mounts on the extended sets");
+        Require(pack || dense.Count == 0, "Denser Aryx mounts without the pack");
+        lines.Add("Extended weapon bays denser Aryx mounts: " + (dense.Count == 0 ? "none" : string.Join(", ", dense.Select(m => m.jsonKey + " x" + m.ammo))));
+        int expectedPresets = pack ? 44 + dense.Count : 34;
         var parameters = definition.aircraftParameters;
         Require(Mathf.Approximately(parameters.DefaultFuelLevel, .25f), "Default fuel is not 25%");
-        // 19 presets with the jammer + 2 dense no-jammer presets; the optional pack adds 10.
-        Require(parameters.StandardLoadouts.Length == (pack ? 31 : 21), "Wrong preset count: " + parameters.StandardLoadouts.Length);
+        // 34 presets (19 + 15): those with the jammer and those that load both extended sets; the optional
+        // pack adds 10, plus one extended preset per denser mount.
+        Require(parameters.StandardLoadouts.Length == expectedPresets, "Wrong preset count: " + parameters.StandardLoadouts.Length);
         int[] optionCounts = sets.Select(set => set.weaponOptions.Count).ToArray();
         int defaultMountCount = parameters.DefaultPlayerLoadout.mounts.Count;
         Require(defaultMountCount == sets.Length, "Default loadout does not cover every station");
         var indexSnapshot = Encyclopedia.WeaponLookup.ToDictionary(pair => pair.Key, pair => ((INetworkDefinition)pair.Value).LookupIndex);
         AccessTools.Method(integration, "Register").Invoke(null, null);
-        Require(parameters.StandardLoadouts.Length == (pack ? 31 : 21) && parameters.DefaultPlayerLoadout.mounts.Count == defaultMountCount,
+        Require(parameters.StandardLoadouts.Length == expectedPresets && parameters.DefaultPlayerLoadout.mounts.Count == defaultMountCount,
             "Repeated registration duplicated presets");
         Require(sets.Select(set => set.weaponOptions.Count).SequenceEqual(optionCounts), "Repeated registration duplicated mounts");
         Require(indexSnapshot.All(pair => ((INetworkDefinition)Encyclopedia.WeaponLookup[pair.Key]).LookupIndex == pair.Value),
@@ -111,10 +130,11 @@ public sealed class Probe : BaseUnityPlugin
                     "Preset cannot resolve its original weapon identity");
             }
         }
-        // The jammer station, the dense no-jammer station and the pod's mass/cost are checked in JammerStationChecks.
+        // The jammer station, the extended sets, their preclusion and the pod's mass/cost are checked in JammerStationChecks.
         lines.Add("PASS presets (" + parameters.StandardLoadouts.Length + "), original registry identities and idempotent registration");
         lines.Add("PASS 25% default fuel and all " + parameters.StandardLoadouts.Length + " preset fuel levels");
         JammerStationChecks.Run(original, parameters, lines);
+        CheckRacks(sets, lines);
         var laser = original.GetComponentInChildren<LaserDesignator>(true);
         Require(laser != null && (int)F(laser, "maxTargets") == 1 && (float)F(laser, "range") == 20000f,
             "Built-in laser designator changed");
@@ -131,6 +151,29 @@ public sealed class Probe : BaseUnityPlugin
             Require(Snapshot(mount) == snapshot, "Shared Aryx mount was modified: " + key);
             lines.Add("PASS " + key + ": both bays fit; mounted settings/rearm valid; other aircraft and source prefab unchanged");
         }
+    }
+    // The ARAD-45 and CBO-400 racks share the stock-disabled single's WeaponInfo, whose weapon
+    // definition the plugin registers; the AGM-48 rack keeps its own rails (the AGM1_quad adapter keys on that key only).
+    private static void CheckRacks(HardpointSet[] sets, List<string> lines)
+    {
+        foreach (var pair in new[] { new[] { "F117_ARAD45_x2_internal", "ARM2_single_internal" },
+            new[] { "F117_CBO400_x2_internal", "bomb_cluster1_single_internal" } })
+        {
+            Require(Encyclopedia.WeaponLookup.TryGetValue(pair[0], out WeaponMount rack) && ((INetworkDefinition)rack).LookupIndex.HasValue,
+                "Rack not registered: " + pair[0]);
+            Require(Encyclopedia.WeaponLookup.TryGetValue(pair[1], out WeaponMount single) && rack.info != null && rack.info == single.info,
+                "Rack does not share the stock WeaponInfo: " + pair[0]);
+            Require(rack.prefab.GetComponentsInChildren<MountedMissile>(true).All(store => store.info == single.info),
+                "Rack store does not share the stock WeaponInfo: " + pair[0]);
+            Unit weapon = rack.info.weaponPrefab == null ? null : rack.info.weaponPrefab.GetComponent<Unit>();
+            Require(weapon != null && weapon.definition != null && ((INetworkDefinition)weapon.definition).LookupIndex.HasValue &&
+                Encyclopedia.i.IndexLookup.Contains(weapon.definition), "Rack weapon definition not registered: " + pair[0]);
+        }
+        Require(Encyclopedia.WeaponLookup.TryGetValue("F117_AGM48_x8_internal", out WeaponMount agm) &&
+            agm.prefab.GetComponentsInChildren<MountedMissile>(true).All(store => F(store, "railDirection").ToString() == "Down" &&
+                (float)F(store, "railLength") == 2f && (float)F(store, "railSpeed") == 4f && Mathf.Approximately((float)F(store, "railDelay"), 0.55f)),
+            "AGM-48 rack rails are not Down 2 m 4 m/s 0.55 s");
+        lines.Add("PASS racks: ARAD-45 x2 and CBO-400 x2 share the stock WeaponInfo with a registered weapon definition; AGM-48 x8 rails Down 2 m 4 m/s 0.55 s");
     }
     private string Snapshot(WeaponMount mount)
     {

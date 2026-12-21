@@ -431,7 +431,7 @@ internal static class F117Hinges
         }
         foreach (Bound item in bound)
             Bind(root, hinges, manager, canopy, item);
-        CopyBayDoorsToDenseStation(manager);
+        CopyBayDoorsToExtendedStations(manager);
         int audio = ConfigureBayAudio(manager);
 
         string Count(Binding kind) => bound.Count(item => item.Binding == kind).ToString();
@@ -484,26 +484,28 @@ internal static class F117Hinges
         for (int set = 0; set < sets.arraySize; set++)
         {
             SerializedProperty entry = sets.GetArrayElementAtIndex(set);
-            if (Require(entry, "name").stringValue.StartsWith(part.Side, StringComparison.Ordinal))
+            // The normal bay set only; the extended set gets a copy of its list afterwards.
+            if (Require(entry, "name").stringValue == part.Side + " Weapon Bay")
                 return Require(Require(entry, "hardpoints").GetArrayElementAtIndex(0), "bayDoors");
         }
         throw new InvalidOperationException("No " + part.Side + " weapon bay hardpoint for " + part.name + ".");
     }
 
-    // The dense bay station (F117Jammer.DenseStationIndex) fires through the same bays: hardpoint 0
-    // opens the left bay's full door list (main door, rods, actuators), hardpoint 1 the right's,
-    // in the same order, so the first door and its audio are the bay's own.
-    private static void CopyBayDoorsToDenseStation(Component manager)
+    // Each extended set (F117Jammer.ExtendedIndex) fires through its bay: its hardpoint opens the
+    // bay's full door list (main door, rods, actuators) in the same order, so the first door and
+    // its audio are the bay's own.
+    private static void CopyBayDoorsToExtendedStations(Component manager)
     {
         SerializedObject data = new SerializedObject(manager);
         SerializedProperty sets = Require(data, "hardpointSets");
-        SerializedProperty dense = Require(sets.GetArrayElementAtIndex(F117Jammer.DenseStationIndex), "hardpoints");
-        if (dense.arraySize != 2)
-            throw new InvalidOperationException("The F-117 dense bay station needs one hardpoint per bay.");
         for (int bay = 0; bay < 2; bay++)
         {
+            SerializedProperty extended = Require(sets.GetArrayElementAtIndex(F117Jammer.ExtendedIndex(bay)), "hardpoints");
+            if (extended.arraySize != 1)
+                throw new InvalidOperationException("The F-117 extended bay set " + F117Jammer.ExtendedIndex(bay) +
+                    " needs exactly one hardpoint.");
             SerializedProperty source = Require(Require(sets.GetArrayElementAtIndex(bay), "hardpoints").GetArrayElementAtIndex(0), "bayDoors");
-            SerializedProperty target = Require(dense.GetArrayElementAtIndex(bay), "bayDoors");
+            SerializedProperty target = Require(extended.GetArrayElementAtIndex(0), "bayDoors");
             target.arraySize = source.arraySize;
             for (int door = 0; door < source.arraySize; door++)
                 target.GetArrayElementAtIndex(door).objectReferenceValue = source.GetArrayElementAtIndex(door).objectReferenceValue;
@@ -896,8 +898,8 @@ internal static class F117Hinges
     }
 
     // One audio source per bay on its first door, with the stock source settings and mixer group.
-    // The dense bay station lists the same doors as the bays: its hardpoints reuse the source this
-    // loop already put on that door instead of adding a second one.
+    // The extended sets list the same doors as the bays: their hardpoints reuse the source
+    // this loop already put on that door instead of adding a second one.
     private static int ConfigureBayAudio(Component manager)
     {
         Component stockDoor = FindComponents(F117StockBase.Scaffold(), "BayDoor").FirstOrDefault(door =>

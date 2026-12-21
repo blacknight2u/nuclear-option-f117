@@ -35,13 +35,16 @@ internal static class F117GameData035
         "turbineAudioBasePitch", "turbineAudioPitchRange", "turbineAudioVolume"
     };
 
+    // A game mount, or one of the F-117's own racks (F117CustomRacks, written earlier in the build).
     internal static UnityEngine.Object WeaponMount(string assetName)
     {
+        if (F117CustomRacks.IsCustom(assetName))
+            return F117CustomRacks.Mount(assetName);
         return F117Blueprinter.GameAsset(assetName, "WeaponMount");
     }
 
     // Loadout._mounts: one entry per hardpoint set (left bay, right bay, jammer station with the
-    // pod preselected, dense bay station Empty). The weapon manager discards a loadout whose
+    // pod preselected, both extended sets Empty). The weapon manager discards a loadout whose
     // mount count differs from the hardpoint-set count.
     internal static void ConfigureLoadout(SerializedProperty loadout, UnityEngine.Object bayWeapon)
     {
@@ -50,18 +53,21 @@ internal static class F117GameData035
         SetMount(mounts.GetArrayElementAtIndex(0), bayWeapon);
         SetMount(mounts.GetArrayElementAtIndex(1), bayWeapon);
         SetMount(mounts.GetArrayElementAtIndex(F117Jammer.StationIndex), F117Jammer.Mount());
-        SetEmpty(mounts.GetArrayElementAtIndex(F117Jammer.DenseStationIndex));
+        SetEmpty(mounts.GetArrayElementAtIndex(F117Jammer.LeftExtendedIndex));
+        SetEmpty(mounts.GetArrayElementAtIndex(F117Jammer.RightExtendedIndex));
     }
 
-    // A no-jammer preset: both bays and the jammer station Empty, the dense bay station loaded.
-    internal static void ConfigureDenseLoadout(SerializedProperty loadout, UnityEngine.Object denseWeapon)
+    // An extended preset: both bays and the jammer station Empty, the same extended mount in both
+    // extended sets.
+    internal static void ConfigureExtendedLoadout(SerializedProperty loadout, UnityEngine.Object extendedWeapon)
     {
         SerializedProperty mounts = Require(loadout, "_mounts");
         mounts.arraySize = F117Jammer.HardpointSetCount;
         SetEmpty(mounts.GetArrayElementAtIndex(0));
         SetEmpty(mounts.GetArrayElementAtIndex(1));
         SetEmpty(mounts.GetArrayElementAtIndex(F117Jammer.StationIndex));
-        SetMount(mounts.GetArrayElementAtIndex(F117Jammer.DenseStationIndex), denseWeapon);
+        SetMount(mounts.GetArrayElementAtIndex(F117Jammer.LeftExtendedIndex), extendedWeapon);
+        SetMount(mounts.GetArrayElementAtIndex(F117Jammer.RightExtendedIndex), extendedWeapon);
     }
 
     private static void SetMount(SerializedProperty mount, UnityEngine.Object weaponMount)
@@ -80,11 +86,10 @@ internal static class F117GameData035
     }
 
     // WeaponManager.hardpointSets[].weaponOptions as direct references to the game's mounts.
-    // Option 0 of each bay and of the dense bay station is Empty (as in the stock Multirole1 bays
-    // the dense packs come from). The jammer station's options are written by
-    // F117Jammer.ConfigureStation.
+    // Option 0 of each bay and each extended set is Empty, as in every stock option list.
+    // The jammer station's options are written by F117Jammer.ConfigureStation.
     internal static void ConfigureWeaponOptions(GameObject aircraftRoot, UnityEngine.Object[] bayWeapons,
-        UnityEngine.Object[] denseWeapons)
+        UnityEngine.Object[] extendedWeapons)
     {
         Component manager = FindComponent(aircraftRoot, "WeaponManager");
         if (manager == null)
@@ -93,10 +98,12 @@ internal static class F117GameData035
         SerializedProperty sets = Require(data, "hardpointSets");
         if (sets.arraySize != F117Jammer.HardpointSetCount)
             throw new InvalidOperationException("The F-117 WeaponManager must have exactly " +
-                F117Jammer.HardpointSetCount + " hardpoint sets: the two bays, the jammer station and the dense bays.");
+                F117Jammer.HardpointSetCount + " hardpoint sets: the two bays, the jammer station and the two extended bays.");
         for (int bay = 0; bay < 2; bay++)
+        {
             SetOptions(Require(sets.GetArrayElementAtIndex(bay), "weaponOptions"), bayWeapons);
-        SetOptions(Require(sets.GetArrayElementAtIndex(F117Jammer.DenseStationIndex), "weaponOptions"), denseWeapons);
+            SetOptions(Require(sets.GetArrayElementAtIndex(F117Jammer.ExtendedIndex(bay)), "weaponOptions"), extendedWeapons);
+        }
         data.ApplyModifiedPropertiesWithoutUndo();
     }
 

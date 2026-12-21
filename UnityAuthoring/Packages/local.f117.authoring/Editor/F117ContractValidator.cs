@@ -108,6 +108,9 @@ public static class F117ContractValidator
         Require(modelFileProblem == null, "The project model is the approved " + ActiveModel.FileName +
             (modelFileProblem == null ? string.Empty : ": " + modelFileProblem), failures);
         F117RebuildContract.Check(prefab, failures);
+        // The F-117's own bay racks: unique keys, real stores, ammo = stores, inside the bay envelope.
+        foreach (string problem in F117CustomRacks.Problems())
+            failures.Add("Custom rack: " + problem);
 
         Component aircraft = Single(components, "Aircraft", failures);
         Component manager = Single(components, "WeaponManager", failures);
@@ -127,7 +130,7 @@ public static class F117ContractValidator
             { "Mirage.NetworkIdentity", 1 },
             { "NuclearOption.NetworkTransforms.AircraftNetworkTransform", 1 },
             { "Pilot", 1 }, { "PowerSupply", 1 }, { "RadarLocator", 1 }, { "TargetCam", 1 },
-            { "TargetDetector", 1 }, { "Turbojet", 2 }, { "WeaponManager", 1 }
+            { "TacScreenAudioSource", 1 }, { "TargetDetector", 1 }, { "Turbojet", 2 }, { "WeaponManager", 1 }
         };
         foreach (KeyValuePair<string, int> expected in expectedRuntimeCounts)
             Require(components.Count(component => component.GetType().FullName == expected.Key || component.GetType().Name == expected.Key) == expected.Value,
@@ -239,8 +242,8 @@ public static class F117ContractValidator
                 // The player default is DefaultPlayerLoadout; every loadout carries one
                 // _mounts entry per hardpoint set (F117GameData035.ConfigureLoadout). The player
                 // default and the first WeaponLoadoutCount presets arm both bays with the jammer pod
-                // preselected and the dense station Empty; the DenseLoadoutCount presets after them
-                // load only the dense station (F117Jammer.LoadoutProblems).
+                // preselected and the extended sets Empty; the ExtendedLoadoutCount presets after
+                // them load only the two extended sets (F117Jammer.LoadoutProblems).
                 SerializedProperty defaultMounts = Property(parameterData, "DefaultPlayerLoadout._mounts", parameters.name, failures);
                 Require(defaultMounts != null && defaultMounts.isArray &&
                         defaultMounts.arraySize == F117Jammer.HardpointSetCount,
@@ -248,7 +251,7 @@ public static class F117ContractValidator
                 failures.AddRange(F117Jammer.LoadoutProblems(defaultMounts, "Default player loadout", true));
                 SerializedProperty standards = Property(parameterData, "StandardLoadouts", parameters.name, failures);
                 Require(standards != null && standards.isArray && standards.arraySize == F117Builder.StandardLoadoutCount,
-                    "Aircraft has one named loadout for every supported internal payload and every dense bay load", failures);
+                    "Aircraft has one named loadout for every supported internal payload and every extended bay load", failures);
                 if (standards != null && standards.isArray)
                 {
                     for (int index = 0; index < standards.arraySize; index++)
@@ -521,36 +524,83 @@ public static class F117ContractValidator
             .ToArray();
         Require(exteriorDecalMaterial != null &&
                 Texture(exteriorDecalMaterial, "_BaseMap") != null &&
-                Near(exteriorDecalMaterial.GetFloat("_Surface"), 0f, 0.001f) &&
+                Near(exteriorDecalMaterial.GetFloat("_Surface"), 1f, 0.001f) &&
+                Near(exteriorDecalMaterial.GetFloat("_SrcBlend"), (float)BlendMode.SrcAlpha, 0.001f) &&
+                Near(exteriorDecalMaterial.GetFloat("_DstBlend"), (float)BlendMode.OneMinusSrcAlpha, 0.001f) &&
                 Near(exteriorDecalMaterial.GetFloat("_AlphaClip"), 1f, 0.001f) &&
                 Near(exteriorDecalMaterial.GetFloat("_Cutoff"), 0.1f, 0.001f) &&
-                Near(exteriorDecalMaterial.GetFloat("_ZWrite"), 1f, 0.001f) &&
+                Near(exteriorDecalMaterial.GetFloat("_ZWrite"), 0f, 0.001f) &&
+                (!exteriorDecalMaterial.HasProperty("_AlphaToMask") ||
+                 Near(exteriorDecalMaterial.GetFloat("_AlphaToMask"), 0f, 0.001f)) &&
+                !exteriorDecalMaterial.GetShaderPassEnabled("ShadowCaster") &&
                 Near(exteriorDecalMaterial.GetFloat("_Metallic"), 0f, 0.001f) &&
                 Near(exteriorDecalMaterial.GetFloat("_Smoothness"), 0.25f, 0.001f) &&
                 Texture(exteriorDecalMaterial, "_MetallicGlossMap") == null &&
                 exteriorDecalMaterial.shaderKeywords.Contains("_ALPHATEST_ON") &&
-                !exteriorDecalMaterial.shaderKeywords.Contains("_SURFACE_TYPE_TRANSPARENT") &&
+                exteriorDecalMaterial.shaderKeywords.Contains("_SURFACE_TYPE_TRANSPARENT") &&
                 !exteriorDecalMaterial.shaderKeywords.Contains("_ALPHAPREMULTIPLY_ON") &&
-                exteriorDecalMaterial.renderQueue == (int)RenderQueue.AlphaTest,
-            "External insignia use one matte, depth-writing alpha-cutout material instead " +
-            "of a reflective transparent pass", failures);
-        Require(exteriorDecalRenderers.Length == 9 &&
+                exteriorDecalMaterial.renderQueue == (int)RenderQueue.Transparent,
+            "External insignia blend after the skin (transparent, no depth write, no shadows) " +
+            "and keep the alpha clip so empty atlas texels never draw", failures);
+        // Cockpit placards (base, green, white): straight alpha so nothing lights the empty
+        // sheet, matte, emission at 1.
+        Material[] labelMaterials = productionMaterials.Where(material =>
+            material.name.IndexOf("int_decal_1", StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+        Require(labelMaterials.Length == 3 && labelMaterials.All(placard =>
+                Near(placard.GetFloat("_Surface"), 1f, 0.001f) &&
+                Near(placard.GetFloat("_SrcBlend"), (float)BlendMode.SrcAlpha, 0.001f) &&
+                Near(placard.GetFloat("_DstBlend"), (float)BlendMode.OneMinusSrcAlpha, 0.001f) &&
+                (!placard.HasProperty("_BlendModePreserveSpecular") ||
+                 Near(placard.GetFloat("_BlendModePreserveSpecular"), 0f, 0.001f)) &&
+                !placard.shaderKeywords.Contains("_ALPHAPREMULTIPLY_ON") &&
+                placard.GetFloat("_Smoothness") <= 0.151f &&
+                (!placard.HasProperty("_EnvironmentReflections") ||
+                 Near(placard.GetFloat("_EnvironmentReflections"), 0f, 0.001f)) &&
+                (!placard.HasProperty("_SpecularHighlights") ||
+                 Near(placard.GetFloat("_SpecularHighlights"), 0f, 0.001f)) &&
+                placard.shaderKeywords.Contains("_ENVIRONMENTREFLECTIONS_OFF") &&
+                placard.shaderKeywords.Contains("_SPECULARHIGHLIGHTS_OFF") &&
+                (!placard.shaderKeywords.Contains("_EMISSION") ||
+                 Near(placard.GetColor("_EmissionColor").maxColorComponent, 1f, 0.001f))),
+            "The three cockpit label materials blend straight alpha, matte, without reflections " +
+            "or specular highlights, emission 1", failures);
+        // The nose-gear and both bay-door cards cover only transparent texels; the builder
+        // drops their slots.
+        Require(exteriorDecalRenderers.Length == 6 &&
                 exteriorDecalRenderers.Select(renderer => renderer.name)
                     .OrderBy(name => name, StringComparer.Ordinal)
                     .SequenceEqual(new[]
                     {
-                        "F117_BayDoor_Left_Mesh",
-                        "F117_BayDoor_Right_Mesh",
                         "F117_Exterior_LeftWing_Mesh",
                         "F117_Exterior_Mesh",
                         "F117_Exterior_RightWing_Mesh",
-                        "F117_GearDoor_Nose_Mesh",
                         "F117_Gear_Nose_Part_013",
                         "F117_Rudder_L_Mesh",
                         "F117_Rudder_R_Mesh"
                     }, StringComparer.Ordinal),
-            "All nine authored airframe, door, gear, and rudder renderers retain their " +
-            "external insignia slot",
+            "The six authored airframe, wing, gear, and rudder renderers with visible " +
+            "insignia retain their external insignia slot",
+            failures);
+        Texture2D decalAtlas = exteriorDecalMaterial == null ? null : Texture(exteriorDecalMaterial, "_BaseMap") as Texture2D;
+        var emptyDecalSlots = new List<string>();
+        if (decalAtlas != null)
+        {
+            var atlasCopy = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            atlasCopy.LoadImage(System.IO.File.ReadAllBytes(AssetDatabase.GetAssetPath(decalAtlas)));
+            foreach (Renderer renderer in exteriorDecalRenderers)
+            {
+                Mesh mesh = renderer.GetComponent<MeshFilter>() == null ? null : renderer.GetComponent<MeshFilter>().sharedMesh;
+                Material[] slots = renderer.sharedMaterials;
+                for (int slot = 0; mesh != null && slot < slots.Length && slot < mesh.subMeshCount; slot++)
+                    if (slots[slot] == exteriorDecalMaterial &&
+                        F117AircraftAssembler.DecalFacesAllTransparent(mesh, slot, atlasCopy))
+                        emptyDecalSlots.Add(renderer.name);
+            }
+            UnityEngine.Object.DestroyImmediate(atlasCopy);
+        }
+        Require(decalAtlas != null && emptyDecalSlots.Count == 0,
+            "No shipped exterior decal slot covers only transparent atlas texels" +
+            (emptyDecalSlots.Count == 0 ? string.Empty : " (" + string.Join(", ", emptyDecalSlots) + ")"),
             failures);
         // The seven per-page exterior materials are replaced by the baked skin (F117Skin.ApplyToAircraft,
         // RemovePageAssets); F117Skin.Validate checks the atlas, its textures and that no page material is left.
@@ -564,14 +614,23 @@ public static class F117ContractValidator
             (material.name.IndexOf("F117_int_", StringComparison.OrdinalIgnoreCase) >= 0 &&
              material.name.IndexOf("glass", StringComparison.OrdinalIgnoreCase) < 0) ||
             material.name.EndsWith("LIGHTS", StringComparison.OrdinalIgnoreCase)).ToArray();
+        // The three label materials are matte by their own check above; every other cockpit
+        // material keeps the source 0.5.
         Require(cockpitStructureMaterials.Length >= 10 &&
                 cockpitStructureMaterials.All(material =>
                     Near(material.GetFloat("_Metallic"), 0f, 0.001f) &&
-                    Near(material.GetFloat("_Smoothness"), 0.5f, 0.001f)),
+                    (material.name.IndexOf("int_decal_1", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     Near(material.GetFloat("_Smoothness"), 0.5f, 0.001f))),
             "Cockpit tub preserves the source non-metallic medium-rough finish", failures);
         Renderer canopyRenderer = prefab.GetComponentsInChildren<Renderer>(true)
-            .FirstOrDefault(renderer => renderer.name == "F117_Canopy_Mesh");
-        Material[] canopyMaterials = canopyRenderer == null ? Array.Empty<Material>() : canopyRenderer.sharedMaterials;
+            .FirstOrDefault(renderer => renderer.name == F117AircraftAssembler.CanopyFrameName);
+        Renderer canopyGlassExterior = prefab.GetComponentsInChildren<Renderer>(true)
+            .FirstOrDefault(renderer => renderer.name == F117AircraftAssembler.CanopyGlassExteriorName);
+        Renderer canopyGlassInterior = prefab.GetComponentsInChildren<Renderer>(true)
+            .FirstOrDefault(renderer => renderer.name == F117AircraftAssembler.CanopyGlassInteriorName);
+        Material[] canopyMaterials = canopyRenderer == null || canopyGlassExterior == null
+            ? Array.Empty<Material>()
+            : canopyRenderer.sharedMaterials.Concat(canopyGlassExterior.sharedMaterials).ToArray();
         Material[] canopyGlass = canopyMaterials
             .Where(material => material != null && material.name.IndexOf("ext_glass", StringComparison.OrdinalIgnoreCase) >= 0)
             .ToArray();
@@ -579,9 +638,80 @@ public static class F117ContractValidator
             .Where(material => material == null || material.name.IndexOf("ext_glass", StringComparison.OrdinalIgnoreCase) < 0)
             .ToArray();
         MeshFilter canopyFilter = canopyRenderer == null ? null : canopyRenderer.GetComponent<MeshFilter>();
+        MeshFilter glassExteriorFilter = canopyGlassExterior == null ? null : canopyGlassExterior.GetComponent<MeshFilter>();
+        MeshFilter glassInteriorFilter = canopyGlassInterior == null ? null : canopyGlassInterior.GetComponent<MeshFilter>();
         Require(canopyRenderer != null && canopyFilter != null && canopyFilter.sharedMesh != null &&
-                canopyFilter.sharedMesh.subMeshCount == 3 && canopyMaterials.Length == 3,
+                canopyFilter.sharedMesh.subMeshCount == 1 && canopyRenderer.sharedMaterials.Length == 1 &&
+                glassExteriorFilter != null && glassExteriorFilter.sharedMesh != null &&
+                glassExteriorFilter.sharedMesh.subMeshCount == 2 && canopyMaterials.Length == 3,
             "Production canopy resolves to one frame and two window material groups after FBX import", failures);
+        // Cockpit view: the overlay camera draws layers 3 and 14 with a 0.01 m near plane; the main
+        // camera clips at 0.2 m and draws the frame and cockpit on layer 0 with its full lighting.
+        Require(canopyGlassExterior != null && canopyGlassExterior.gameObject.layer == 0 &&
+                canopyGlassInterior != null && canopyGlassInterior.gameObject.layer == F117AircraftAssembler.CockpitLayer,
+            "Exterior glass is on layer 0 and interior glass on layer 3", failures);
+        Material depthTemplate = canopyGlassExterior == null ? null : canopyGlassExterior.sharedMaterials
+            .FirstOrDefault(material => material != null && material.name.EndsWith(
+                F117AircraftAssembler.GlassDepthTemplateMaterialName, StringComparison.OrdinalIgnoreCase));
+        int glassQueue = canopyGlassInterior == null || canopyGlassInterior.sharedMaterials.Length == 0
+            ? int.MinValue
+            : canopyGlassInterior.sharedMaterials.Where(material => material != null).Select(material => material.renderQueue)
+                .DefaultIfEmpty(int.MinValue).Min();
+        foreach (string sourceName in F117AircraftAssembler.GlassDepthSourceNames)
+        {
+            Renderer[] sources = prefab.GetComponentsInChildren<Renderer>(true)
+                .Where(renderer => renderer.name == sourceName).ToArray();
+            Renderer source = sources.Length == 1 ? sources[0] : null;
+            Require(source != null && source.gameObject.layer == 0,
+                sourceName + " is on layer 0, drawn by the main camera", failures);
+            Renderer[] twins = source == null ? Array.Empty<Renderer>() : source.transform.Cast<Transform>()
+                .Where(child => child.name == sourceName + F117AircraftAssembler.GlassDepthSuffix)
+                .Select(child => child.GetComponent<Renderer>()).ToArray();
+            Renderer twin = twins.Length == 1 ? twins[0] : null;
+            MeshFilter twinFilter = twin == null ? null : twin.GetComponent<MeshFilter>();
+            MeshFilter sourceFilter = source == null ? null : source.GetComponent<MeshFilter>();
+            int[] expectedSlots = sourceFilter == null || sourceFilter.sharedMesh == null
+                ? Array.Empty<int>()
+                : F117AircraftAssembler.GlassDepthSlots(source, sourceFilter.sharedMesh.subMeshCount);
+            Require(twin != null && twin.gameObject.layer == F117AircraftAssembler.CockpitLayer && twin.enabled &&
+                    twinFilter != null && twinFilter.sharedMesh != null &&
+                    twinFilter.sharedMesh.subMeshCount == expectedSlots.Length && expectedSlots.Length > 0 &&
+                    twin.sharedMaterials.Length == expectedSlots.Length &&
+                    twin.sharedMaterials.All(material => material != null && material.name == F117AircraftAssembler.GlassDepthMaterialName &&
+                        F117AircraftAssembler.IsGlassDepthMaterial(material, depthTemplate) && material.renderQueue < glassQueue) &&
+                    twin.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off && !twin.receiveShadows &&
+                    twin.lightProbeUsage == UnityEngine.Rendering.LightProbeUsage.Off &&
+                    twin.reflectionProbeUsage == UnityEngine.Rendering.ReflectionProbeUsage.Off &&
+                    !F117AircraftAssembler.IsPhysicsObject(twin.gameObject),
+                sourceName + " has exactly one depth-only " + F117AircraftAssembler.GlassDepthSuffix +
+                " child on layer 3: opaque slots only, depth material queued before the glass, no shadows or probes", failures);
+        }
+        Require(canopyGlassInterior != null && canopyGlassExterior != null && glassInteriorFilter != null &&
+                glassInteriorFilter.sharedMesh == glassExteriorFilter.sharedMesh &&
+                canopyGlassInterior.sharedMaterials.SequenceEqual(canopyGlassExterior.sharedMaterials) &&
+                canopyGlassInterior.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off,
+            "Interior glass has the exterior glass mesh and materials and casts no shadows", failures);
+        Require(canopyRenderer != null && canopyGlassExterior != null && canopyGlassInterior != null &&
+                canopyRenderer.transform.parent == canopyGlassExterior.transform.parent &&
+                canopyRenderer.transform.parent == canopyGlassInterior.transform.parent &&
+                canopyRenderer.transform.parent.name == "F117_Canopy_EjectionFrame",
+            "Canopy frame and both glass renderers eject together", failures);
+        Component canopyBehaviour = prefab.GetComponentsInChildren<Component>(true)
+            .FirstOrDefault(component => component != null && component.GetType().Name == "Canopy");
+        SerializedProperty glassList = canopyBehaviour == null ? null : new SerializedObject(canopyBehaviour).FindProperty("glassRenderers");
+        Require(glassList != null && glassList.arraySize == 2 &&
+                new HashSet<UnityEngine.Object>(Enumerable.Range(0, 2)
+                    .Select(index => glassList.GetArrayElementAtIndex(index).objectReferenceValue)).SetEquals(new UnityEngine.Object[] { canopyGlassExterior, canopyGlassInterior }),
+            "Canopy.glassRenderers lists the exterior and interior glass", failures);
+        // Stock parts (fuselage, wings, engines, pilot) already sit on layer 14; only the
+        // cockpit-only layer 3 must never carry physics.
+        string[] physicsOnCockpitLayers = prefab.GetComponentsInChildren<Transform>(true)
+            .Where(t => F117AircraftAssembler.IsPhysicsObject(t.gameObject) &&
+                        t.gameObject.layer == F117AircraftAssembler.CockpitLayer)
+            .Select(t => t.name).ToArray();
+        Require(physicsOnCockpitLayers.Length == 0,
+            "No collider or body is on the cockpit-only layer 3" +
+            (physicsOnCockpitLayers.Length == 0 ? string.Empty : " (" + string.Join(", ", physicsOnCockpitLayers) + ")"), failures);
         Require(cockpitFrame != null && canopyOpaque.Length == 1 && canopyOpaque[0] == cockpitFrame,
             "Every opaque canopy face uses the baked skin material (body paint)", failures);
         Require(canopyFilter != null && F117CanopyPaint.HasPairedFaces(canopyFilter.sharedMesh,
@@ -1715,7 +1845,7 @@ public static class F117ContractValidator
             RequireRef(data, "aircraft", manager.name, failures);
             SerializedProperty sets = Property(data, "hardpointSets", manager.name, failures);
             Require(sets != null && sets.isArray && sets.arraySize == F117Jammer.HardpointSetCount,
-                "Independent left/right payload bays plus the internal jammer station and the dense bay station", failures);
+                "Independent left/right payload bays plus the internal jammer station and the two extended bay stations", failures);
             if (sets != null && sets.isArray && sets.arraySize == F117Jammer.HardpointSetCount)
             {
                 for (int setIndex = 0; setIndex < 2; setIndex++)
@@ -1728,10 +1858,9 @@ public static class F117ContractValidator
                     Require(options != null && options.arraySize == F117Builder.WeaponOptionCount,
                         side + " bay exposes empty plus every supported payload option", failures);
                     SerializedProperty preclusions = baySet.FindPropertyRelative("precludingHardpointSets");
-                    Require(preclusions != null && preclusions.arraySize == F117Jammer.PrecludedByDenseStation.Length &&
-                            Enumerable.Range(0, preclusions.arraySize).All(entry =>
-                                preclusions.GetArrayElementAtIndex(entry).intValue == F117Jammer.PrecludedByDenseStation[entry]),
-                        side + " bay stays independent of the other bay and precludes only the dense bay station", failures);
+                    Require(preclusions != null && preclusions.arraySize == 1 &&
+                            preclusions.GetArrayElementAtIndex(0).intValue == F117Jammer.ExtendedIndex(setIndex),
+                        side + " bay stays independent of the other bay and precludes only its extended set", failures);
                     SerializedProperty hardpoints = baySet.FindPropertyRelative("hardpoints");
                     Require(hardpoints != null && hardpoints.arraySize == 1,
                         side + " bay has exactly one physical socket", failures);
@@ -1764,6 +1893,48 @@ public static class F117ContractValidator
                         RequireRelativeArray(hardpoint, "BuiltInTurrets", 0, side + " hardpoint", failures);
                     }
                 }
+                // The jammer and the two extended sets preclude each other both ways, and each
+                // extended set and its own bay do too (F117Jammer.Preclusions).
+                SerializedProperty jammerSet = sets.GetArrayElementAtIndex(F117Jammer.StationIndex);
+                SerializedProperty jammerPreclusions = jammerSet.FindPropertyRelative("precludingHardpointSets");
+                Require(jammerPreclusions != null && jammerPreclusions.arraySize == 2 &&
+                        jammerPreclusions.GetArrayElementAtIndex(0).intValue == F117Jammer.LeftExtendedIndex &&
+                        jammerPreclusions.GetArrayElementAtIndex(1).intValue == F117Jammer.RightExtendedIndex,
+                    "Jammer station precludes exactly the two extended bay sets", failures);
+                for (int bay = 0; bay < 2; bay++)
+                {
+                    int extendedIndex = F117Jammer.ExtendedIndex(bay);
+                    string extendedName = F117Jammer.ExtendedNames[bay];
+                    SerializedProperty extendedSet = sets.GetArrayElementAtIndex(extendedIndex);
+                    Require(extendedSet.FindPropertyRelative("name")?.stringValue == extendedName,
+                        "Hardpoint set " + extendedIndex + " is named '" + extendedName + "'", failures);
+                    SerializedProperty extendedPreclusions = extendedSet.FindPropertyRelative("precludingHardpointSets");
+                    Require(extendedPreclusions != null && extendedPreclusions.arraySize == 2 &&
+                            extendedPreclusions.GetArrayElementAtIndex(0).intValue == bay &&
+                            extendedPreclusions.GetArrayElementAtIndex(1).intValue == F117Jammer.StationIndex,
+                        extendedName + " precludes its own bay and the jammer station [" + bay + "," + F117Jammer.StationIndex + "]", failures);
+                    SerializedProperty extendedOptions = extendedSet.FindPropertyRelative("weaponOptions");
+                    SerializedProperty bayOptions = sets.GetArrayElementAtIndex(bay).FindPropertyRelative("weaponOptions");
+                    var bayMounts = new HashSet<UnityEngine.Object>();
+                    for (int option = 1; bayOptions != null && option < bayOptions.arraySize; option++)
+                        bayMounts.Add(bayOptions.GetArrayElementAtIndex(option).objectReferenceValue);
+                    UnityEngine.Object[] extendedMounts = extendedOptions == null
+                        ? Array.Empty<UnityEngine.Object>()
+                        : Enumerable.Range(1, Math.Max(0, extendedOptions.arraySize - 1))
+                            .Select(option => extendedOptions.GetArrayElementAtIndex(option).objectReferenceValue).ToArray();
+                    Require(extendedOptions != null && extendedOptions.arraySize == F117Builder.ExtendedOptionCount &&
+                            extendedOptions.GetArrayElementAtIndex(0).objectReferenceValue == null &&
+                            extendedMounts.All(extendedMount => extendedMount != null && !bayMounts.Contains(extendedMount)) &&
+                            extendedMounts.Distinct().Count() == extendedMounts.Length,
+                        extendedName + " offers Empty and the extended mounts, each once and none of them a normal bay option", failures);
+                    SerializedProperty extendedHardpoints = extendedSet.FindPropertyRelative("hardpoints");
+                    SerializedProperty bayHardpoints = sets.GetArrayElementAtIndex(bay).FindPropertyRelative("hardpoints");
+                    Require(extendedHardpoints != null && extendedHardpoints.arraySize == 1 &&
+                            bayHardpoints != null && bayHardpoints.arraySize == 1 &&
+                            extendedHardpoints.GetArrayElementAtIndex(0).FindPropertyRelative("transform")?.objectReferenceValue ==
+                            bayHardpoints.GetArrayElementAtIndex(0).FindPropertyRelative("transform")?.objectReferenceValue,
+                        extendedName + " has one hardpoint on its bay's socket", failures);
+                }
             }
         }
 
@@ -1785,7 +1956,24 @@ public static class F117ContractValidator
             Renderer detailedCockpit = prefab.GetComponentsInChildren<Renderer>(true)
                 .FirstOrDefault(renderer => renderer.name == "F117_Cockpit_Mesh");
             Renderer exteriorCanopy = prefab.GetComponentsInChildren<Renderer>(true)
-                .FirstOrDefault(renderer => renderer.name == "F117_Canopy_Mesh");
+                .FirstOrDefault(renderer => renderer.name == F117AircraftAssembler.CanopyFrameName);
+            Renderer canopyGlassOut = prefab.GetComponentsInChildren<Renderer>(true)
+                .FirstOrDefault(renderer => renderer.name == F117AircraftAssembler.CanopyGlassExteriorName);
+            Renderer canopyGlassIn = prefab.GetComponentsInChildren<Renderer>(true)
+                .FirstOrDefault(renderer => renderer.name == F117AircraftAssembler.CanopyGlassInteriorName);
+            Require(exterior != null && exterior.isArray && exterior.arraySize == 1 &&
+                    exterior.GetArrayElementAtIndex(0).objectReferenceValue == canopyGlassOut && canopyGlassOut != null &&
+                    cockpit != null && cockpit.isArray && canopyGlassIn != null &&
+                    Enumerable.Range(0, cockpit.arraySize).Any(index =>
+                        cockpit.GetArrayElementAtIndex(index).objectReferenceValue == canopyGlassIn),
+                "Exterior glass is the only exterior renderer and interior glass is a cockpit renderer", failures);
+            Renderer[] depthTwins = prefab.GetComponentsInChildren<Renderer>(true)
+                .Where(renderer => renderer.name.EndsWith(F117AircraftAssembler.GlassDepthSuffix, StringComparison.Ordinal)).ToArray();
+            Require(cockpit != null && cockpit.isArray &&
+                    depthTwins.Length == F117AircraftAssembler.GlassDepthSourceNames.Length &&
+                    depthTwins.All(twin => Enumerable.Range(0, cockpit.arraySize).Any(index =>
+                        cockpit.GetArrayElementAtIndex(index).objectReferenceValue == twin)),
+                "Every glass depth twin is a cockpit renderer", failures);
             Require(detailedCockpit != null && detailedCockpit.enabled &&
                     (cockpit == null || !cockpit.isArray ||
                      !Enumerable.Range(0, cockpit.arraySize).Any(index =>
@@ -1796,7 +1984,7 @@ public static class F117ContractValidator
                         exterior.GetArrayElementAtIndex(index).objectReferenceValue == exteriorCanopy)) &&
                     (cockpit == null || !cockpit.isArray || !Enumerable.Range(0, cockpit.arraySize).Any(index =>
                         cockpit.GetArrayElementAtIndex(index).objectReferenceValue == exteriorCanopy)),
-                "Canopy remains visible from both cockpit and exterior cameras", failures);
+                "Canopy frame remains visible from both cockpit and exterior cameras", failures);
             Require(fixedExteriorRenderers.Length == 3 &&
                     (exterior == null || !exterior.isArray || fixedExteriorRenderers.All(shell =>
                     !Enumerable.Range(0, exterior.arraySize).Any(index =>
@@ -1849,11 +2037,13 @@ public static class F117ContractValidator
                     authoredCockpitPoint != null &&
                     Vector3.Distance(cockpitViewPoint.position,
                         authoredCockpitPoint.position - prefab.transform.forward *
-                        F117AircraftAssembler.CockpitCameraRearwardOffset) < 0.01f &&
-                    Near(prefab.transform.InverseTransformPoint(cockpitViewPoint.position).y, 1.39f, 0.01f) &&
+                        F117AircraftAssembler.CockpitCameraRearwardOffset +
+                        prefab.transform.up * F117AircraftAssembler.CockpitEyeRaise) < 0.01f &&
+                    Near(prefab.transform.InverseTransformPoint(cockpitViewPoint.position).y,
+                        1.39f + F117AircraftAssembler.CockpitEyeRaise, 0.01f) &&
                     Vector3.Dot(cockpitViewPoint.forward, prefab.transform.forward) > 0.999f &&
                     Vector3.Dot(cockpitViewPoint.up, prefab.transform.up) > 0.999f,
-                "Cockpit camera is root-aligned, at the 1.39 m eye line, and aligned to the pilot seat", failures);
+                "Cockpit camera is root-aligned, at the 1.42 m eye line (1.39 m authored + 0.03 m), and aligned to the pilot seat", failures);
             Require(Near(Float(data, "RCS", aircraft.name, failures), 0.0000005f, 0.00000001f),
                 "Prefab fallback RCS is the clean 0.0000005 baseline before the runtime bay/gear controller attaches", failures);
         }
@@ -1981,7 +2171,8 @@ public static class F117ContractValidator
             F117AircraftAssembler.InternalStoreMountHeight.ToString("0.00") + " m, " +
             F117Builder.WeaponOptionCount + " options per bay; " + F117Builder.WeaponLoadoutCount +
             " standard maximum-capacity loadouts spanning 8/4/2 stores; either bay may be cleared or mixed independently; " +
-            "no third station");
+            "left and right extended bay stations with " + F117Builder.ExtendedOptionCount + " options each and " +
+            F117Builder.ExtendedLoadoutCount + " presets loading both, in place of the bays and the jammer");
         notes.Add("Bomb-bay mechanism: two source-derived strut tracks per door, nine door-angle poses each; struts remain independent of rigid panels");
         notes.Add("Materials: albedo=" + albedoCount + ", compatibility albedo=" + compatibilityAlbedoCount +
             ", normal=" + normalCount + ", mask=" + maskCount + ", emission=" + emissionCount);
@@ -1994,7 +2185,7 @@ public static class F117ContractValidator
         notes.Add("Exterior: baked boarding-ladder triangles=" + bakedLadderTriangleCount);
         notes.Add("Cockpit: complete stock Cricket atlas regions mapped without cropping across " + cockpitDisplayCount +
             " full-size physical displays (upright center tactical page; 90-degree-corrected left engine page and right stores/defensive page); " +
-            "root-aligned viewpoint at Y=1.39 m on the seat line");
+            "root-aligned viewpoint at Y=1.42 m on the seat line");
         notes.Add("Canopy: upward 40 degree ejection opening");
         notes.Add("HUD markers: native hudIcon_aircraft for friendly and hostile contacts; custom F-117 silhouette retained for the map and damage display");
         notes.Add("Landing gear: aircraft-forward tire-physics frames, stock-sized 0.60 m ground probes on all three legs, breaks at " + F117AircraftAssembler.NoseMaxCompression + " m (nose) / " + F117AircraftAssembler.MainMaxCompression + " m (mains) compression, model Sliders with torque-link IK, unmuted stock rolling/skid audio, native fold/latch sounds");
@@ -2185,7 +2376,7 @@ public static class F117ContractValidator
                 Overlay("F117_GearDoor_Right_Outer_Mesh"),
                 Overlay("F117_GearDoor_Right_Inner_Mesh"),
                 // Plugin 0.8.0: every F117_Skin renderer is in some part's list.
-                "F117_Canopy_Mesh", "F117_ChuteDoor_Left_Mesh", "F117_ChuteDoor_Right_Mesh"
+                F117AircraftAssembler.CanopyFrameName, "F117_ChuteDoor_Left_Mesh", "F117_ChuteDoor_Right_Mesh"
             },
             new[] { "F117_Exterior_LeftWing_Mesh", Overlay("F117_Exterior_LeftWing_Mesh") },
             new[] { "F117_Exterior_RightWing_Mesh", Overlay("F117_Exterior_RightWing_Mesh") },
@@ -4310,15 +4501,24 @@ public static class F117ContractValidator
         // jammer loadout; no RadarJammer is patched. componentType is "<FullName>, <assembly>"
         // (BlueprinterAssets.GetRuntimeTypeName).
         problems.AddRange(F117Jammer.ManifestProblems(patches, manifest.Ops, allUses, F117Builder.WeaponLoadoutCount,
-            F117Builder.DenseLoadoutCount));
+            F117Builder.ExtendedLoadoutCount));
 
         foreach (Component engine in prefab.GetComponentsInChildren<Component>(true)
                      .Where(component => component != null && component.GetType().Name == "Turbojet"))
             if (!allUses.Any(use => isAt(use, engine.transform)))
                 problems.Add("no patch at engine path " + pathOf(engine.transform));
-        foreach (string weapon in F117Builder.WeaponAssetNames.Concat(F117Builder.DenseAssetNames))
+        // Game mounts are patched; the F-117's own racks ship in the bundle and are listed in the
+        // encyclopedia op instead (their stores' game assets are patched).
+        foreach (string weapon in F117Builder.WeaponAssetNames.Concat(F117Builder.ExtendedAssetNames)
+                     .Where(name => !F117CustomRacks.IsCustom(name)))
             if (usesOf(weapon).Length == 0)
                 problems.Add("weapon " + weapon + " not patched");
+        foreach (string rack in F117Builder.ExtendedAssetNames.Where(F117CustomRacks.IsCustom))
+            if (!(manifest.Ops ?? new List<Blueprinter.Op>()).Any(op => op != null && op.opId == "OpAddToEncyclopedia" &&
+                    (op.payloadJson ?? string.Empty).IndexOf("\"" + rack + "\"", StringComparison.Ordinal) >= 0))
+                problems.Add("OpAddToEncyclopedia does not list the rack " + rack);
+        // Each rack store gets its WeaponInfo by a patch at its own unique path.
+        problems.AddRange(F117CustomRacks.ManifestProblems(allUses));
         foreach (string asset in new[] { "IRFlare", "flare1", "weaponicon_flares", "weaponicon_radarJammer" })
             if (usesOf(asset).Length == 0)
                 problems.Add("countermeasure asset " + asset + " not patched");

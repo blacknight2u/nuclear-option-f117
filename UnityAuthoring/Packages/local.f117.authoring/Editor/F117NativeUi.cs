@@ -83,8 +83,8 @@ internal static class F117NativeUi
             ConfigureDiagramSprite(path);
     }
 
-    // Same pixels the plugin used to decode at run time: full-rectangle sprite, centre pivot,
-    // 100 pixels per unit, RGBA32 without colour-space conversion, bilinear, clamped, no mipmaps.
+    // Full-rectangle sprite, centre pivot, 100 pixels per unit, RGBA32 without colour-space
+    // conversion, clamped; trilinear with mipmaps because it is shown well below full size.
     internal static void ConfigureDiagramSprite(string path)
     {
         TextureImporter importer = AssetImporter.GetAtPath(path) as TextureImporter;
@@ -101,9 +101,9 @@ internal static class F117NativeUi
         importer.SetTextureSettings(settings);
         importer.sRGBTexture = false;
         importer.alphaIsTransparency = true;
-        importer.mipmapEnabled = false;
+        importer.mipmapEnabled = true;
         importer.isReadable = false;
-        importer.filterMode = FilterMode.Bilinear;
+        importer.filterMode = FilterMode.Trilinear;
         importer.wrapMode = TextureWrapMode.Clamp;
         importer.npotScale = TextureImporterNPOTScale.None;
         importer.maxTextureSize = 1024;
@@ -257,6 +257,7 @@ internal static class F117NativeUi
         {
             ConfigureThrottleGauge(root, "PhysicalThrottleGauge", PhysicalHudExtrasPath);
             RetargetLoadingScreenApps(root, PhysicalHudExtrasPath);
+            SetLoadingScreenTitle(root, PhysicalHudExtrasPath);
             PlacePhysicalHudApps(root);
         });
     }
@@ -325,6 +326,38 @@ internal static class F117NativeUi
         }
     }
 
+    // The stock app-name text holds the placeholder "VeryLongAndVeryCoolAppName" until the start-up
+    // animation writes its first title, and stays up when a landed start skips the boot. Store
+    // that first title instead, built as PhysicalLoadingScreen.GetDisplayTitle builds it: the
+    // priority apps go first, the last one listed ahead of the others; the count leaves out the
+    // loading screen itself.
+    private static void SetLoadingScreenTitle(GameObject root, string path)
+    {
+        Type appType = FindType("NuclearOption.PhysicalHUD.PhysicalHUDApp");
+        foreach (Component screen in FindComponents(root, "PhysicalLoadingScreen"))
+        {
+            SerializedObject data = new SerializedObject(screen);
+            UnityEngine.Object text = Require(data, "appNameText").objectReferenceValue;
+            if (text == null)
+                throw new InvalidOperationException(path + " has a loading screen without its app-name text.");
+            Component[] apps = root.GetComponentsInChildren(appType, true)
+                .Where(app => app != null && app != screen).ToArray();
+            SerializedProperty priority = Require(data, "appsToShowFirst");
+            var priorityTypes = new HashSet<Type>();
+            for (int index = 0; index < priority.arraySize; index++)
+                if (priority.GetArrayElementAtIndex(index).objectReferenceValue is Component entry)
+                    priorityTypes.Add(entry.GetType());
+            Component first = apps.LastOrDefault(app => priorityTypes.Contains(app.GetType())) ?? apps.FirstOrDefault();
+            string name = first == null ? string.Empty : first.name;
+            if (name.StartsWith("Physical", StringComparison.Ordinal))
+                name = name.Substring("Physical".Length);
+            string title = first == null ? string.Empty : "[01/" + apps.Length.ToString("00") + "]" + name;
+            SerializedObject textData = new SerializedObject(text);
+            SetString(textData, "m_text", title);
+            textData.ApplyModifiedPropertiesWithoutUndo();
+        }
+    }
+
     private static void ConfigureThrottleGauge(GameObject root, string gaugeType, string path)
     {
         Component[] gauges = FindComponents(root, gaugeType);
@@ -347,12 +380,15 @@ internal static class F117NativeUi
     internal static GameObject CreateTacScreen()
     {
         Sprite frontProfile = ImportFrontProfile();
+        Sprite threatBox = CreateThreatBoxSprite();
         ScriptableObject bootSequence = F117BootScreen.CreateBootSequence();
         UnityEngine.Object bootVideo = F117BootScreen.ImportBootVideo();
+        Material screenMaterial = CreateScreenTarget(out RenderTexture screenTexture);
         F117Blueprinter.CopyGamePrefab(StockTacScreen, TacScreenPath,
             candidate => FindComponent(candidate, "TacScreen") != null);
         return F117Blueprinter.EditPrefab(TacScreenPath, root =>
         {
+            BindScreenTarget(root, screenTexture, screenMaterial);
             Component[] telemetry = FindComponents(root, "EngineTelemetry");
             var assigned = new List<string>();
             foreach (Component panel in telemetry)
@@ -371,9 +407,145 @@ internal static class F117NativeUi
             ArrangeScreenPanels(root);
             AssignScreenJobs(root);
             BuildIradsWindow(root);
+            BuildThreatsCard(root, threatBox);
             ConfigureStationDiagram(root, frontProfile);
             F117BootScreen.Bind(root, bootSequence, bootVideo);
         });
+    }
+
+    // The F-117's own screen texture and material. The stock TacScreenRenderer (1024 x 512, no
+    // mips, bilinear) is shared by every aircraft and leaves the side displays about 207 x 165
+    // texels. This one is twice the size each way, with mips and trilinear/anisotropic filtering
+    // for the angled side displays. The canvas draws at 2 texels per canvas unit (CanvasScaler
+    // factor 2), so every position and size in canvas units stays as it was.
+    internal const string ScreenTexturePath = F117Blueprinter.GeneratedRoot + "/F117A_Nighthawk_TacScreen.renderTexture";
+    internal const string ScreenMaterialPath = F117Blueprinter.GeneratedRoot + "/F117A_Nighthawk_TacScreenDisplay.mat";
+    private const string StockScreenTexture = "TacScreenRenderer";
+    private const int ScreenTextureWidth = 2048;
+    private const int ScreenTextureHeight = 1024;
+    private const int ScreenTextureMips = 12;
+    private const float ScreenCanvasScale = 2f;
+
+    private static Material CreateScreenTarget(out RenderTexture texture)
+    {
+        // The stock descriptor keeps its colour format (8-bit sRGB) and its depth-stencil, which
+        // the UI masks need; only size, MSAA and mips change.
+        RenderTextureDescriptor descriptor = F117Blueprinter.GameAsset<RenderTexture>(StockScreenTexture).descriptor;
+        descriptor.width = ScreenTextureWidth;
+        descriptor.height = ScreenTextureHeight;
+        descriptor.msaaSamples = 2;
+        descriptor.useMipMap = true;
+        descriptor.autoGenerateMips = true;
+        descriptor.mipCount = ScreenTextureMips;
+        texture = new RenderTexture(descriptor)
+        {
+            name = Path.GetFileNameWithoutExtension(ScreenTexturePath),
+            filterMode = FilterMode.Trilinear,
+            anisoLevel = 8,
+            wrapMode = TextureWrapMode.Clamp
+        };
+        if (AssetDatabase.LoadMainAssetAtPath(ScreenTexturePath) != null)
+            AssetDatabase.DeleteAsset(ScreenTexturePath);
+        AssetDatabase.CreateAsset(texture, ScreenTexturePath);
+
+        Material stock = F117Blueprinter.GameAsset<Material>(StockScreenMaterial);
+        var material = new Material(stock) { name = Path.GetFileNameWithoutExtension(ScreenMaterialPath) };
+        material.SetTexture("_EmissionMap", texture);
+        if (material.GetTexture("_EmissionMap") != texture)
+            throw new InvalidOperationException("The F-117 screen material copied from " + StockScreenMaterial +
+                " does not take an _EmissionMap.");
+        if (AssetDatabase.LoadMainAssetAtPath(ScreenMaterialPath) != null)
+            AssetDatabase.DeleteAsset(ScreenMaterialPath);
+        AssetDatabase.CreateAsset(material, ScreenMaterialPath);
+        return material;
+    }
+
+    // The screen camera draws into the F-117 texture, and TacScreen's day/night brightness
+    // (Update sets screenMaterial._EmissionColor) drives the F-117 material.
+    private static void BindScreenTarget(GameObject root, RenderTexture texture, Material material)
+    {
+        Component screen = FindComponent(root, "TacScreen");
+        SerializedObject data = new SerializedObject(screen);
+        Camera camera = Require(data, "cam").objectReferenceValue as Camera;
+        if (camera == null)
+            throw new InvalidOperationException(StockTacScreen + " TacScreen has no screen camera.");
+        Canvas[] canvases = root.GetComponentsInChildren<Canvas>(true)
+            .Where(canvas => canvas.renderMode == RenderMode.ScreenSpaceCamera && canvas.worldCamera == camera &&
+                             canvas.GetComponent<CanvasScaler>() != null)
+            .ToArray();
+        if (canvases.Length != 1)
+            throw new InvalidOperationException(StockTacScreen + " has " + canvases.Length +
+                " scaled camera canvases on the screen camera; exactly one was expected.");
+        CanvasScaler scaler = canvases[0].GetComponent<CanvasScaler>();
+        if (scaler.uiScaleMode != CanvasScaler.ScaleMode.ConstantPixelSize || Mathf.Abs(scaler.scaleFactor - 1f) > 1e-4f)
+            throw new InvalidOperationException(StockTacScreen + " canvas scaler is no longer constant pixel size at 1.");
+        scaler.scaleFactor = ScreenCanvasScale;
+        camera.targetTexture = texture;
+        Set(data, "renderTexture", texture);
+        Set(data, "screenMaterial", material);
+        data.ApplyModifiedPropertiesWithoutUndo();
+        foreach (Camera other in root.GetComponentsInChildren<Camera>(true))
+            if (other.targetTexture != null && other.targetTexture.name == StockScreenTexture)
+                throw new InvalidOperationException(StockTacScreen + " camera '" + other.name +
+                    "' still draws into the stock " + StockScreenTexture + ".");
+    }
+
+    // For the contract validator: the screen prefab draws into the F-117 texture at scale 2.
+    private static IEnumerable<string> ScreenTargetProblems(Component screen)
+    {
+        var texture = AssetDatabase.LoadAssetAtPath<RenderTexture>(ScreenTexturePath);
+        var material = AssetDatabase.LoadAssetAtPath<Material>(ScreenMaterialPath);
+        // Check the serialized settings (what the bundle stores), not the live getters: with no
+        // graphics device the texture is never created, and after Unity imports a newly created
+        // asset the reloaded object's getters need not match its saved settings.
+        SerializedObject saved = texture == null ? null : new SerializedObject(texture);
+        int Saved(string name)
+        {
+            SerializedProperty property = saved?.FindProperty(name);
+            if (property == null)
+                return -1;
+            return property.propertyType == SerializedPropertyType.Boolean ? (property.boolValue ? 1 : 0) : property.intValue;
+        }
+        string savedText = "m_Width=" + Saved("m_Width") + " m_Height=" + Saved("m_Height") + " m_MipMap=" + Saved("m_MipMap") +
+            " m_GenerateMips=" + Saved("m_GenerateMips") + " m_AntiAliasing=" + Saved("m_AntiAliasing") +
+            " m_FilterMode=" + Saved("m_TextureSettings.m_FilterMode") + " m_Aniso=" + Saved("m_TextureSettings.m_Aniso");
+        if (texture != null)
+            Debug.Log("F117 screen texture saved: " + savedText + "; live: " + texture.width + "x" + texture.height +
+                " mips=" + texture.useMipMap + " auto=" + texture.autoGenerateMips + " msaa=" + texture.antiAliasing +
+                " filter=" + texture.filterMode + " aniso=" + texture.anisoLevel);
+        if (texture == null || Saved("m_Width") != ScreenTextureWidth || Saved("m_Height") != ScreenTextureHeight ||
+            Saved("m_MipMap") != 1 || Saved("m_GenerateMips") != 1 || Saved("m_AntiAliasing") != 2 ||
+            Saved("m_TextureSettings.m_FilterMode") != (int)FilterMode.Trilinear || Saved("m_TextureSettings.m_Aniso") != 8)
+            yield return ScreenTexturePath + " is not the 2048 x 1024 mipmapped screen texture (" +
+                (texture == null ? "missing" : savedText) + ")";
+        if (material == null || material.GetTexture("_EmissionMap") != texture)
+            yield return ScreenMaterialPath + " does not show " + ScreenTexturePath;
+        SerializedObject data = new SerializedObject(screen);
+        Camera camera = data.FindProperty("cam")?.objectReferenceValue as Camera;
+        if (camera == null || texture == null || camera.targetTexture != texture)
+            yield return "the cockpit screen camera does not draw into " + ScreenTexturePath;
+        if (texture == null || data.FindProperty("renderTexture")?.objectReferenceValue != texture)
+            yield return "TacScreen.renderTexture is not " + ScreenTexturePath;
+        if (material == null || data.FindProperty("screenMaterial")?.objectReferenceValue != material)
+            yield return "TacScreen.screenMaterial is not " + ScreenMaterialPath;
+        bool scaled = screen.GetComponentsInChildren<Canvas>(true).Any(canvas =>
+            canvas.worldCamera == camera && camera != null && canvas.GetComponent<CanvasScaler>() is CanvasScaler scaler &&
+            scaler.uiScaleMode == CanvasScaler.ScaleMode.ConstantPixelSize &&
+            Mathf.Abs(scaler.scaleFactor - ScreenCanvasScale) < 1e-4f);
+        if (!scaled)
+            yield return "the cockpit screen canvas does not draw at 2 texels per canvas unit";
+    }
+
+    // For the contract validator: every cockpit screen mesh shows the F-117 screen material.
+    internal static IEnumerable<string> CockpitScreenMaterialProblems(GameObject aircraftPrefab)
+    {
+        var material = AssetDatabase.LoadAssetAtPath<Material>(ScreenMaterialPath);
+        Component cockpit = aircraftPrefab == null ? null : FindComponent(aircraftPrefab, "Cockpit");
+        Renderer screen = cockpit == null
+            ? null
+            : new SerializedObject(cockpit).FindProperty("tacScreenRender")?.objectReferenceValue as Renderer;
+        if (material == null || screen == null || screen.sharedMaterial != material)
+            yield return "the cockpit screen renderer does not show " + ScreenMaterialPath;
     }
 
     // The F-117's three cockpit displays each show one rectangle of the 1024 x 512 screen texture:
@@ -383,9 +555,10 @@ internal static class F117NativeUi
     // Positions are canvas units from the canvas centre (one unit per texture texel); panels on the
     // side displays are turned a quarter turn; the unequal scales undo each display's stretch, so a
     // panel keeps its proportions on the glass (scale x = 0.7746 x scale y on the side displays,
-    // 1.163 x on the centre). Jobs: centre = tactical, left = engines, right = stores/defensive; the
-    // HUD alone shows flight data. Side displays have about 1.6 texels per mm, so a side page holds
-    // one panel at 12 texels or more; the fuel/heat/mass/TWR gauges sit on the centre display.
+    // 1.163 x on the centre). Jobs: centre = engines, weapon bays and the IRADS picture, left = radar
+    // scope, right = stores/defensive; the HUD alone shows flight data. Side displays have about 1.6
+    // canvas units per mm, so a side page holds one panel; text there is kept at 12 texels or more
+    // on the 2048-texel screen (2 texels per canvas unit).
     internal sealed class ScreenPanel
     {
         internal readonly string Path;
@@ -404,16 +577,19 @@ internal static class F117NativeUi
 
     internal static readonly ScreenPanel[] ScreenPanels =
     {
-        // Centre display: tactical map at the top left, the weapon station diagram under it; the IRADS
-        // window at the top of the right-hand column (BuildIradsWindow); fuel, heat, mass and
-        // thrust-to-weight (StatusGauges) at the bottom of that column (frame at texels x 521..677,
-        // y 250..488; FUEL/HEAT 12.3 texels, mass/TWR 14.4).
-        new ScreenPanel("Canvas/FrontPanel", -253f, 115.7f, 0f, 0.8785f, 0.755f),
-        new ScreenPanel("Canvas/weaponPanel", -253f, -138f, 90f, 1f, 1.163f),
-        new ScreenPanel("Canvas/StatusGauges", 87f, -113f, 0f, 0.46f, 0.3955f),
-        // Left display: the engine page alone, ENG L on the pilot's left (frames at texels x 814..1014,
-        // y 358..478; readings 13.5 texels, titles 12.8, dial labels 11.4).
-        new ScreenPanel("Canvas/Engine Panel", 402f, -162f, 90f, 0.6352f, 0.82f),
+        // Centre display, one grid (CentreGrid, x 20..780, y 18..490 from the top; gutters 16 / 14).
+        // Top band (y 18..208.6): the engine page (x 20..382, y 18..134.8; ENG L | ENG R, THRUST and
+        // RPM side by side) over the jet outline with its bay markers (weaponPanel, y 148.8..208.6),
+        // and the status box (x 398..780): FUEL | HEAT | MASS over TWR. Bottom band: the THREATS card
+        // across the full width (y 222.6..490, BuildThreatsCard). Engine readings 13 canvas units
+        // high, FUEL/HEAT 16.5, MASS/TWR 19.7, threat rows 26.7. ENG L's state line stays left of the
+        // lever (CentreLayoutProblems). A camera picture covers the whole display (BuildIradsWindow).
+        new ScreenPanel("Canvas/Engine Panel", -311.0f, 179.6f, 0f, 0.934f, 0.803f),
+        new ScreenPanel("Canvas/weaponPanel", -311.0f, 77.3f, 90f, 0.945f, 1.099f),
+        new ScreenPanel("Canvas/StatusGauges", 77.0f, 142.7f, 0f, 0.623f, 0.536f),
+        // Left display: the radar scope alone, upright, cut to its circle and clock (AssignScreenJobs):
+        // canvas x 824..1004, y 338..498 from the top.
+        new ScreenPanel("Canvas/FrontPanel", 402f, -162f, 90f, 0.381f, 0.4918f),
         // Right display: selected weapon, countermeasures and system states.
         new ScreenPanel("Canvas/SystemStatus", 380.5f, 21f, 0f, 0.961f, 0.716f)
     };
@@ -425,8 +601,12 @@ internal static class F117NativeUi
     //  - The throttle bar and both engines' throttle dials repeat the HUD's THROTTLE (one lever for
     //    both engines): hidden. Without its throttle row each engine column is title, thrust and RPM;
     //    the panel is cut to that height (three rows at the stock spacing: 30 + 2 x 75 + 3 x 21.15)
-    //    so the engine page fills the left display's height at a readable size.
+    //    so the engine page fits the top left of the centre display at a readable size.
     //  - The fuel bar moves to the middle of StatusGauges, where the throttle bar left a gap.
+    //  - The radar scope (FrontPanel) has the left display alone. Its NAV/RESET/VIEW/CNTR column
+    //    would be 11.4 texels high there on the 2048-texel screen, under 12: the column is hidden,
+    //    the scope cut to 420 wide (the circle, 364 across, with the clock moved in beside it to
+    //    x 152) and scaled up to fill the display's width. Range labels 12.4 texels, clock 19.2.
     //  - The countermeasure page's jammer row (WeaponCMStatus EWBar) belongs to a RadarJammer
     //    countermeasure, which the F-117 does not carry, so it would only read NO JAMMER. The
     //    F-117's jammer is the internal pod, a weapon shown on the stores page: the row is hidden.
@@ -435,14 +615,106 @@ internal static class F117NativeUi
     private const string FlightInstrumentsPath = "Canvas/BasicFlightInstrument";
     private const string JammerRowPath = "Canvas/SystemStatus/WeaponCMStatus/EWBar";
     private const string EnginePanelPath = "Canvas/Engine Panel";
-    private const string FuelGaugePath = "Canvas/StatusGauges/Fuel";
     internal static readonly string[] HiddenRepeats =
     {
         FlightInstrumentsPath, "Canvas/StatusGauges/Throttle",
         EnginePanelPath + "/engL/ThrottleGauge1", EnginePanelPath + "/engR/ThrottleGauge1"
     };
-    private static readonly Vector2 EnginePanelSize = new Vector2(188f, 243.45f);
-    private static readonly Vector2 FuelGaugePosition = new Vector2(0f, 130f);
+    // The engine page's HorizontalLayoutGroup gives both engine columns the same width and the full
+    // page height with a 16-unit gutter (17.14 x 0.934). Inside a column the stock VerticalLayoutGroup
+    // is off: the title sits centred at the top and the THRUST and RPM groups (reading, dial, label)
+    // side by side under it with even gaps. Positions are column units from the column centre, +y up;
+    // a group's position is its centre, read from the gauge and its children at build time.
+    private static readonly Vector2 EnginePanelSize = new Vector2(387.8f, 145.45f);
+    private const float EngineColumnSpacing = 17.14f;
+    private static readonly string[] EngineColumns = { "engL", "engR" };
+    private const string EngineTitle = "Title";
+    private static readonly Vector2 EngineTitlePosition = new Vector2(0f, 50.9f);
+    private static readonly KeyValuePair<string, Vector2>[] EngineGroups =
+    {
+        new KeyValuePair<string, Vector2>("ThrustGauge1", new Vector2(-43.14f, -14.1f)),
+        new KeyValuePair<string, Vector2>("RPMGauge1", new Vector2(43.14f, -14.1f))
+    };
+    // Centre-display grid and the lever the pilot sees over its top left corner, canvas units from
+    // the top left. EngineStateHalfWidth: half of INOPERABLE, the longest engine state line, in
+    // panel units (88 texels at x scale 1.28, render b6).
+    private static readonly Rect CentreGrid = Rect.MinMaxRect(20f, 18f, 780f, 490f);
+    private static readonly Rect LeverKeepOut = Rect.MinMaxRect(160f, 0f, 205f, 46f);
+    private const float EngineStateHalfWidth = 34.4f;
+    private static readonly string[] CentrePanels =
+        { EnginePanelPath, "Canvas/weaponPanel", "Canvas/StatusGauges", ThreatsPath };
+    // Status box: FUEL | HEAT | MASS over TWR in one short wide box (panel units, from its centre).
+    private const string StatusGaugesPath = "Canvas/StatusGauges";
+    private static readonly Vector2 StatusGaugesSize = new Vector2(613.0f, 355.7f);
+    private static readonly KeyValuePair<string, Vector2>[] StatusGaugePositions =
+    {
+        new KeyValuePair<string, Vector2>(StatusGaugesPath + "/Fuel", new Vector2(-239f, -15f)),
+        new KeyValuePair<string, Vector2>(StatusGaugesPath + "/IRGauge", new Vector2(-99f, 13f)),
+        new KeyValuePair<string, Vector2>(StatusGaugesPath + "/Mass", new Vector2(135f, 67f)),
+        new KeyValuePair<string, Vector2>(StatusGaugesPath + "/TWR", new Vector2(135f, -66f))
+    };
+    // The jet outline's frame: local x is the canvas height after the quarter turn.
+    private static readonly Vector2 WeaponPanelSize = new Vector2(63.33f, 329.48f);
+    private const string ScopePanelPath = "Canvas/FrontPanel";
+    private const string ScopeMainPath = ScopePanelPath + "/MainPanel";
+    private const string ScopeButtonsPath = ScopeMainPath + "/Buttons";
+    private const string ScopeClockPath = ScopeMainPath + "/centerArea/TimePanel";
+    private const float ScopeWidth = 420f;
+    private const float ScopeClockX = 152f;
+    private const string ScopeRadarPath = ScopeMainPath + "/centerArea/Radar";
+    private const string ScopeClipName = "ScopeClip";
+
+    // The scope's RectMask2D clips its range labels, sweep and contacts. RectMask2D builds its rect
+    // from canvas-space corners 0 and 2, so under the panel's quarter turn that rect is inverted and
+    // everything it clips is culled. The clip moves to ScopeClip, turned back to sit square on the
+    // canvas, and the scope's parts go into ScopeContent, turned forward again, so they draw as before.
+    private static void ClipScopeUpright(RectTransform radar, float turn)
+    {
+        RectMask2D stock = radar.GetComponent<RectMask2D>();
+        if (stock == null)
+            throw new InvalidOperationException(StockTacScreen + " " + ScopeRadarPath + " has no RectMask2D.");
+        List<Transform> parts = radar.Cast<Transform>().ToList();
+        Vector2 size = radar.rect.size;
+        bool quarter = Mathf.Abs(Mathf.DeltaAngle(turn, 90f)) < 0.01f || Mathf.Abs(Mathf.DeltaAngle(turn, -90f)) < 0.01f;
+        RectTransform clip = ScopeLayer(ScopeClipName, radar, -turn, quarter ? new Vector2(size.y, size.x) : size);
+        RectMask2D mask = clip.gameObject.AddComponent<RectMask2D>();
+        mask.padding = stock.padding;
+        mask.softness = stock.softness;
+        stock.enabled = false;
+        RectTransform content = ScopeLayer("ScopeContent", clip, turn, size);
+        foreach (Transform part in parts)
+            part.SetParent(content, false);
+    }
+
+    private static RectTransform ScopeLayer(string name, RectTransform parent, float turn, Vector2 size)
+    {
+        var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+        rect.SetParent(parent, false);
+        rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = Vector2.zero;
+        rect.sizeDelta = size;
+        rect.localEulerAngles = new Vector3(0f, 0f, turn);
+        rect.localScale = Vector3.one;
+        return rect;
+    }
+
+    // As UGUI computes it: a RectMask2D whose canvas-space corner 2 is not right of and above
+    // corner 0 has no valid rect and culls everything it clips.
+    // Built from the local transforms below the canvas root: in the prefab the root's scale is 0
+    // (the canvas sets it at run time), so world corners collapse to one point. A rect stretched
+    // to the canvas has no size before run time; then only the direction of its axes decides.
+    private static bool RectMaskUpright(RectMask2D mask, Transform canvasRoot)
+    {
+        Matrix4x4 toCanvas = Matrix4x4.identity;
+        for (Transform node = mask.transform; node != null && node != canvasRoot; node = node.parent)
+            toCanvas = Matrix4x4.TRS(node.localPosition, node.localRotation, node.localScale) * toCanvas;
+        Rect rect = mask.rectTransform.rect;
+        bool sized = rect.width > 0f && rect.height > 0f;
+        Vector3 span = toCanvas.MultiplyVector(sized ? new Vector3(rect.width, rect.height, 0f) : new Vector3(1f, 1f, 0f));
+        return sized
+            ? span.x > mask.padding.x + mask.padding.z && span.y > mask.padding.y + mask.padding.w
+            : span.x > 0f && span.y > 0f;
+    }
 
     private static void AssignScreenJobs(GameObject root)
     {
@@ -460,7 +732,43 @@ internal static class F117NativeUi
             Need(path).gameObject.SetActive(false);
         Need(JammerRowPath).gameObject.SetActive(false);
         ((RectTransform)Need(EnginePanelPath)).sizeDelta = EnginePanelSize;
-        ((RectTransform)Need(FuelGaugePath)).anchoredPosition = FuelGaugePosition;
+        HorizontalLayoutGroup engineColumns = Need(EnginePanelPath).GetComponent<HorizontalLayoutGroup>();
+        if (engineColumns == null)
+            throw new InvalidOperationException(StockTacScreen + " " + EnginePanelPath + " has no HorizontalLayoutGroup.");
+        engineColumns.spacing = EngineColumnSpacing;
+        engineColumns.childControlWidth = true;
+        engineColumns.childForceExpandWidth = true;
+        engineColumns.childControlHeight = true;
+        engineColumns.childForceExpandHeight = true;
+        engineColumns.padding = new RectOffset(0, 0, 0, 0);
+        foreach (string name in EngineColumns)
+        {
+            Transform column = Need(EnginePanelPath + "/" + name);
+            foreach (LayoutGroup group in column.GetComponents<LayoutGroup>())
+                group.enabled = false;
+            foreach (ContentSizeFitter fitter in column.GetComponents<ContentSizeFitter>())
+                fitter.enabled = false;
+            PlaceCentre((RectTransform)Need(EnginePanelPath + "/" + name + "/" + EngineTitle), EngineTitlePosition, Vector2.zero);
+            foreach (KeyValuePair<string, Vector2> group in EngineGroups)
+            {
+                var gauge = (RectTransform)Need(EnginePanelPath + "/" + name + "/" + group.Key);
+                PlaceCentre(gauge, group.Value, GroupCentre(gauge));
+            }
+        }
+        ((RectTransform)Need(StatusGaugesPath)).sizeDelta = StatusGaugesSize;
+        foreach (KeyValuePair<string, Vector2> gauge in StatusGaugePositions)
+            ((RectTransform)Need(gauge.Key)).anchoredPosition = gauge.Value;
+
+        Need(ScopeButtonsPath).gameObject.SetActive(false);
+        var scope = (RectTransform)Need(ScopePanelPath);
+        scope.sizeDelta = new Vector2(ScopeWidth, scope.sizeDelta.y);
+        var scopeMain = (RectTransform)Need(ScopeMainPath);
+        scopeMain.sizeDelta = new Vector2(ScopeWidth, scopeMain.sizeDelta.y);
+        scopeMain.anchoredPosition = new Vector2(ScopeWidth / 2f, scopeMain.anchoredPosition.y);
+        var scopeClock = (RectTransform)Need(ScopeClockPath);
+        scopeClock.anchoredPosition = new Vector2(ScopeClockX, scopeClock.anchoredPosition.y);
+        ClipScopeUpright((RectTransform)Need(ScopeRadarPath),
+            ScreenPanels.Single(panel => panel.Path == ScopePanelPath).Turn);
 
         GameObject instruments = Need(FlightInstrumentsPath).gameObject;
         Component apps = FindComponent(root, "MFDAppManager");
@@ -471,6 +779,33 @@ internal static class F117NativeUi
         if (boot == null)
             throw new InvalidOperationException(StockTacScreen + " has no BootHandler.");
         RemoveReference(boot, "bootObjects", instruments);
+    }
+
+    // Puts the point `offset` (parent units from the rect's pivot) at `target` (parent units from the
+    // parent's centre); anchors move to the parent's centre, the pivot stays.
+    private static void PlaceCentre(RectTransform rect, Vector2 target, Vector2 offset)
+    {
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = target - offset;
+    }
+
+    private static bool CentreAnchored(RectTransform rect) =>
+        (rect.anchorMin - new Vector2(0.5f, 0.5f)).sqrMagnitude < 1e-8f && (rect.anchorMax - new Vector2(0.5f, 0.5f)).sqrMagnitude < 1e-8f;
+
+    // Offset of a gauge group's centre (dial, reading and label) from the gauge's pivot, parent units.
+    private static Vector2 GroupCentre(RectTransform rect)
+    {
+        Rect own = rect.rect;
+        Vector2 min = own.min, max = own.max;
+        foreach (RectTransform child in rect.Cast<Transform>().OfType<RectTransform>().Where(child => child.gameObject.activeSelf))
+        {
+            Vector2 anchor = own.min + Vector2.Scale((child.anchorMin + child.anchorMax) / 2f, own.size);
+            Vector2 pivot = anchor + child.anchoredPosition;
+            Vector2 scale = child.localScale;
+            min = Vector2.Min(min, pivot + Vector2.Scale(child.rect.min, scale));
+            max = Vector2.Max(max, pivot + Vector2.Scale(child.rect.max, scale));
+        }
+        return Vector2.Scale((min + max) / 2f, rect.localScale);
     }
 
     // Rebuilds a serialized list without the entries that point at the given GameObject (or one of
@@ -504,31 +839,29 @@ internal static class F117NativeUi
 
     // The IRADS window: the stock screen shows the target camera (TargetCam, and LandingCam on
     // approach; RawImages on TargetWindowRender that TacScreen switches on with the camera) over the
-    // scope. Here both move into their own window at the top of the centre display's right-hand
-    // column, so the scope stays in view while a target is locked. Window at texels x 518..788,
-    // y 40..198: in the seat view the display's right bezel covers about the last 10 texels and its
-    // rounded top corner more, so the window keeps clear of both. The picture is 266 x 154 texels
-    // inside a 2-texel frame (3:2 on the glass, 64 x 43 mm). Each picture's two stock black bars
-    // (block1, block2: they mask the stock scope above and below it) are hidden; here they would
-    // sit outside the window. With no picture the window reads IRADS / NO TARGET in the scope
-    // clock's font, size and colour.
+    // scope. Here the scope has the left display and both pictures move into a window over the
+    // whole centre display (canvas x 3..788, y 3..505 from the top; the right bezel covers about the
+    // display's last 10 texels). The window draws nothing itself: BootHandler turns it on and fades
+    // it in after the boot, and the centre then shows its own pages until TacScreen turns a picture
+    // on. It is the last panel, so a picture covers them. Each picture is 785 x 450 (3:2 on the
+    // glass, 188 x 125 mm) with its stock black bars filling the 26 units above (block1) and below
+    // (block2). TacScreen would hide the scope clock while a picture shows (targetCamHidesTime);
+    // the picture no longer covers the scope, so that is off.
     private const string IradsWindowPath = "Canvas/IradsWindow";
     private const string CameraAreaPath = "Canvas/FrontPanel/MainPanel/centerArea";
-    private const string ClockPath = CameraAreaPath + "/TimePanel/TimeObject/time";
-    private const string ClockFramePath = CameraAreaPath + "/TimePanel/TimeObject/TimeOutline";
-    private const string IradsIdleText = "IRADS\nNO TARGET";
     private static readonly string[] IradsPictures = { "TargetCam", "LandingCam" };
-    private static readonly string[] IradsPictureBars = { "block1", "block2" };
+    private const string IradsBarAbove = "block1";
+    private static readonly string[] IradsPictureBars = { IradsBarAbove, "block2" };
+    private static readonly string[] IradsDroppedParts = { "IdleLabel", "Frame" };
     private static readonly KeyValuePair<string, string>[] IradsDisplayFields =
     {
         new KeyValuePair<string, string>("targetCamDisplay", IradsWindowPath + "/TargetCam"),
         new KeyValuePair<string, string>("landingCamDisplay", IradsWindowPath + "/LandingCam")
     };
-    private static readonly Vector2 IradsWindowPosition = new Vector2(141f, 137f);
-    private static readonly Vector2 IradsWindowSize = new Vector2(270f, 158f);
-    private const float IradsFrame = 2f;
-    // The clock's on-glass scale (0.3895 x FrontPanel 0.8785, 0.3897 x 0.755): text 14.7 texels.
-    private static readonly Vector3 IradsIdleScale = new Vector3(0.3422f, 0.2942f, 1f);
+    private static readonly Vector2 IradsWindowPosition = new Vector2(-116.5f, 2f);
+    private static readonly Vector2 IradsWindowSize = new Vector2(785f, 502f);
+    private static readonly Vector2 IradsPictureSize = new Vector2(785f, 450f);
+    private const float IradsBarHeight = 26f;
 
     private static void BuildIradsWindow(GameObject root)
     {
@@ -543,55 +876,45 @@ internal static class F117NativeUi
         }
 
         Transform canvas = Need("Canvas");
-        var window = new GameObject("IradsWindow", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image),
-            typeof(CanvasGroup));
+        var window = new GameObject("IradsWindow", typeof(RectTransform), typeof(CanvasGroup));
         var rect = (RectTransform)window.transform;
         rect.SetParent(canvas, false);
-        rect.SetSiblingIndex(Need("Canvas/FrontPanel").GetSiblingIndex() + 1);
+        rect.SetAsLastSibling();
         rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
         rect.anchoredPosition = IradsWindowPosition;
         rect.sizeDelta = IradsWindowSize;
-        window.GetComponent<Image>().color = Color.black;
-
-        GameObject idle = UnityEngine.Object.Instantiate(Need(ClockPath).gameObject, rect, false);
-        idle.name = "IdleLabel";
-        var idleRect = (RectTransform)idle.transform;
-        idleRect.anchorMin = idleRect.anchorMax = idleRect.pivot = new Vector2(0.5f, 0.5f);
-        idleRect.anchoredPosition = Vector2.zero;
-        idleRect.sizeDelta = new Vector2(IradsWindowSize.x / IradsIdleScale.x, IradsWindowSize.y / IradsIdleScale.y);
-        idleRect.localScale = IradsIdleScale;
-        SerializedObject idleText = new SerializedObject(FindTextComponent(idle.transform));
-        SetString(idleText, "m_text", IradsIdleText);
-        idleText.ApplyModifiedPropertiesWithoutUndo();
 
         foreach (string name in IradsPictures)
         {
             var picture = (RectTransform)Need(CameraAreaPath + "/" + name);
             picture.SetParent(rect, false);
-            picture.anchorMin = Vector2.zero;
-            picture.anchorMax = Vector2.one;
-            picture.pivot = new Vector2(0.5f, 0.5f);
-            picture.offsetMin = new Vector2(IradsFrame, IradsFrame);
-            picture.offsetMax = new Vector2(-IradsFrame, -IradsFrame);
+            picture.anchorMin = picture.anchorMax = picture.pivot = new Vector2(0.5f, 0.5f);
+            picture.anchoredPosition = Vector2.zero;
+            picture.sizeDelta = IradsPictureSize;
             picture.localEulerAngles = Vector3.zero;
             picture.localScale = Vector3.one;
+            picture.gameObject.SetActive(false);
             foreach (string bar in IradsPictureBars)
             {
-                Transform block = picture.Find(bar);
+                var block = picture.Find(bar) as RectTransform;
                 if (block == null)
                     throw new InvalidOperationException(StockTacScreen + " " + name + " has no " + bar +
                         "; the F-117 IRADS window no longer matches the game.");
-                block.gameObject.SetActive(false);
+                float edge = bar == IradsBarAbove ? 1f : 0f;
+                block.anchorMin = new Vector2(0f, edge);
+                block.anchorMax = new Vector2(1f, edge);
+                block.pivot = new Vector2(0.5f, 1f - edge);
+                block.anchoredPosition = Vector2.zero;
+                block.sizeDelta = new Vector2(0f, IradsBarHeight);
+                block.localEulerAngles = Vector3.zero;
+                block.localScale = Vector3.one;
+                block.gameObject.SetActive(true);
             }
         }
 
-        GameObject frame = UnityEngine.Object.Instantiate(Need(ClockFramePath).gameObject, rect, false);
-        frame.name = "Frame";
-        var frameRect = (RectTransform)frame.transform;
-        frameRect.anchorMin = Vector2.zero;
-        frameRect.anchorMax = Vector2.one;
-        frameRect.offsetMin = frameRect.offsetMax = Vector2.zero;
-        frameRect.localScale = Vector3.one;
+        SerializedObject tacData = new SerializedObject(FindComponent(root, "TacScreen"));
+        Require(tacData, "targetCamHidesTime").boolValue = false;
+        tacData.ApplyModifiedPropertiesWithoutUndo();
 
         Component boot = FindComponent(root, "BootHandler");
         if (boot == null)
@@ -614,26 +937,44 @@ internal static class F117NativeUi
         if ((window.anchoredPosition - IradsWindowPosition).magnitude > 0.01f ||
             (window.sizeDelta - IradsWindowSize).magnitude > 0.01f || window.localScale != Vector3.one ||
             window.GetComponent<CanvasGroup>() == null)
-            yield return "the IRADS window is not at its place on the centre display";
-        Transform idle = window.Find("IdleLabel");
-        Component idleText = idle == null ? null : idle.GetComponents<Component>()
-            .FirstOrDefault(component => component != null && component.GetType().Name == "TextMeshProUGUI");
-        if (idleText == null || !idle.gameObject.activeSelf ||
-            new SerializedObject(idleText).FindProperty("m_text")?.stringValue != IradsIdleText)
-            yield return "the IRADS window has no idle label";
+            yield return "the IRADS window does not cover the centre display";
+        if (window.GetComponents<Graphic>().Any(graphic => graphic.enabled))
+            yield return "the IRADS window draws over the centre display's pages with no picture on";
+        foreach (string part in IradsDroppedParts)
+            if (window.Find(part) != null)
+                yield return "the IRADS window still has its " + part + ", which would cover the centre display";
+        foreach (ScreenPanel panel in ScreenPanels)
+        {
+            Transform other = screen.Find(panel.Path);
+            if (other != null && other.parent == window.parent && other.GetSiblingIndex() > window.GetSiblingIndex())
+                yield return panel.Path + " draws over the IRADS picture";
+        }
         foreach (string name in IradsPictures)
         {
             if (screen.Find(CameraAreaPath + "/" + name) != null)
                 yield return "the camera picture " + name + " still covers the scope";
+            RectTransform picture = window.Find(name) as RectTransform;
+            if (picture == null || picture.gameObject.activeSelf ||
+                (picture.anchorMin - new Vector2(0.5f, 0.5f)).sqrMagnitude > 1e-8f ||
+                (picture.anchorMax - new Vector2(0.5f, 0.5f)).sqrMagnitude > 1e-8f ||
+                picture.anchoredPosition.magnitude > 0.01f || (picture.sizeDelta - IradsPictureSize).magnitude > 0.01f ||
+                picture.localScale != Vector3.one)
+                yield return "the camera picture " + name + " does not fill the IRADS window, or is on before its camera";
             foreach (string bar in IradsPictureBars)
             {
-                Transform block = window.Find(name + "/" + bar);
-                if (block == null || block.gameObject.activeSelf)
-                    yield return "the camera picture " + name + "'s black bar " + bar + " is not hidden";
+                RectTransform block = window.Find(name + "/" + bar) as RectTransform;
+                float edge = bar == IradsBarAbove ? 1f : 0f;
+                if (block == null || !block.gameObject.activeSelf || block.localScale != Vector3.one ||
+                    Mathf.Abs(block.sizeDelta.y - IradsBarHeight) > 0.01f || Mathf.Abs(block.sizeDelta.x) > 0.01f ||
+                    Mathf.Abs(block.anchorMin.y - edge) > 1e-4f || Mathf.Abs(block.anchorMax.y - edge) > 1e-4f ||
+                    Mathf.Abs(block.pivot.y - (1f - edge)) > 1e-4f || block.anchoredPosition.magnitude > 0.01f)
+                    yield return "the camera picture " + name + "'s black bar " + bar + " does not fill its strip of the window";
             }
         }
         Component tacScreen = FindComponent(root, "TacScreen");
         SerializedObject tacData = new SerializedObject(tacScreen);
+        if (tacData.FindProperty("targetCamHidesTime")?.boolValue != false)
+            yield return "TacScreen.targetCamHidesTime would hide the scope clock while a camera picture shows";
         foreach (KeyValuePair<string, string> field in IradsDisplayFields)
         {
             GameObject shown = tacData.FindProperty(field.Key)?.objectReferenceValue as GameObject;
@@ -663,9 +1004,82 @@ internal static class F117NativeUi
         RectTransform engines = canvas.Find(EnginePanelPath) as RectTransform;
         if (engines == null || (engines.sizeDelta - EnginePanelSize).magnitude > 0.01f)
             yield return "the engine page is not cut to its three rows";
-        RectTransform fuel = canvas.Find(FuelGaugePath) as RectTransform;
-        if (fuel == null || (fuel.anchoredPosition - FuelGaugePosition).magnitude > 0.01f)
-            yield return "the fuel bar is not in the middle of the status gauges";
+        HorizontalLayoutGroup engineColumns = engines == null ? null : engines.GetComponent<HorizontalLayoutGroup>();
+        if (engineColumns == null || Mathf.Abs(engineColumns.spacing - EngineColumnSpacing) > 0.01f ||
+            !engineColumns.childControlWidth || !engineColumns.childForceExpandWidth ||
+            !engineColumns.childControlHeight || !engineColumns.childForceExpandHeight ||
+            engineColumns.padding.horizontal != 0 || engineColumns.padding.vertical != 0)
+            yield return "the engine page does not split its width into two equal full-height engine columns";
+        foreach (string name in EngineColumns)
+        {
+            Transform column = canvas.Find(EnginePanelPath + "/" + name);
+            if (column == null)
+            {
+                yield return "engine column " + name + " is missing";
+                continue;
+            }
+            if (column.GetComponents<LayoutGroup>().Any(group => group.enabled) ||
+                column.GetComponents<ContentSizeFitter>().Any(fitter => fitter.enabled))
+                yield return "engine column " + name + " still re-stacks its readings with a layout group";
+            RectTransform title = column.Find(EngineTitle) as RectTransform;
+            if (title == null || !CentreAnchored(title) || (title.anchoredPosition - EngineTitlePosition).magnitude > 0.01f)
+                yield return "engine column " + name + " title is not centred at the top";
+            foreach (KeyValuePair<string, Vector2> group in EngineGroups)
+            {
+                RectTransform gauge = column.Find(group.Key) as RectTransform;
+                if (gauge == null || !gauge.gameObject.activeSelf || !CentreAnchored(gauge) ||
+                    (gauge.anchoredPosition + GroupCentre(gauge) - group.Value).magnitude > 0.01f)
+                    yield return "engine column " + name + " " + group.Key + " is not at its side-by-side position";
+            }
+        }
+        foreach (string problem in CentreLayoutProblems(canvas))
+            yield return problem;
+        RectTransform status = canvas.Find(StatusGaugesPath) as RectTransform;
+        if (status == null || (status.sizeDelta - StatusGaugesSize).magnitude > 0.01f)
+            yield return "the status box is not cut to its short wide size";
+        foreach (KeyValuePair<string, Vector2> gauge in StatusGaugePositions)
+        {
+            RectTransform rect = canvas.Find(gauge.Key) as RectTransform;
+            if (rect == null || !CentreAnchored(rect) || (rect.anchoredPosition - gauge.Value).magnitude > 0.01f)
+                yield return "status gauge " + gauge.Key + " is not at its FUEL | HEAT | MASS over TWR position";
+        }
+        foreach (string problem in ThreatsContractProblems(canvas, root))
+            yield return problem;
+        Transform scopeButtons = canvas.Find(ScopeButtonsPath);
+        RectTransform scope = canvas.Find(ScopePanelPath) as RectTransform;
+        RectTransform scopeMain = canvas.Find(ScopeMainPath) as RectTransform;
+        RectTransform scopeClock = canvas.Find(ScopeClockPath) as RectTransform;
+        if (scopeButtons == null || scopeButtons.gameObject.activeSelf || scope == null || scopeMain == null ||
+            scopeClock == null || Mathf.Abs(scope.sizeDelta.x - ScopeWidth) > 0.01f ||
+            Mathf.Abs(scopeMain.sizeDelta.x - ScopeWidth) > 0.01f ||
+            Mathf.Abs(scopeMain.anchoredPosition.x - ScopeWidth / 2f) > 0.01f ||
+            Mathf.Abs(scopeClock.anchoredPosition.x - ScopeClockX) > 0.01f)
+            yield return "the radar scope is not cut to its circle and clock for the left display";
+        Transform canvasRoot = canvas.Find("Canvas");
+        foreach (RectMask2D mask in canvas.GetComponentsInChildren<RectMask2D>(true))
+            if (mask.enabled && canvasRoot != null && !RectMaskUpright(mask, canvasRoot))
+                yield return "the RectMask2D on " + mask.name + " is turned on the canvas, so it culls everything it clips";
+        // The scope's range labels, sweep and contacts must sit under an enabled, upright clip.
+        Transform radar = canvas.Find(ScopeRadarPath);
+        Graphic rings = radar == null ? null : radar.GetComponent<Graphic>();
+        if (radar == null || radar.GetComponent<RectMask2D>() is RectMask2D stockMask && stockMask.enabled)
+            yield return "the radar scope still clips with its own RectMask2D, which the panel's turn inverts";
+        else
+        {
+            SerializedObject tacData = new SerializedObject(FindComponent(root, "TacScreen"));
+            IEnumerable<Transform> scopeParts = radar.GetComponentsInChildren<Graphic>(true)
+                .Where(graphic => graphic != rings).Select(graphic => graphic.transform)
+                .Concat(new[] { "iconLayer", "radarCone", "scanLine" }.Select(field =>
+                    (tacData.FindProperty(field)?.objectReferenceValue as Component)?.transform)).Distinct();
+            foreach (Transform part in scopeParts)
+            {
+                RectMask2D clip = part == null ? null : part.GetComponentsInParent<RectMask2D>(true)
+                    .FirstOrDefault(mask => mask.enabled);
+                if (part == null || clip == null || clip.name != ScopeClipName || !part.IsChildOf(radar))
+                    yield return "radar scope part " + (part == null ? "(missing)" : part.name) +
+                        " is not clipped by " + ScopeRadarPath + "/" + ScopeClipName;
+            }
+        }
         Transform instruments = canvas.Find(FlightInstrumentsPath);
         foreach (KeyValuePair<string, string> list in new[]
                  {
@@ -696,6 +1110,60 @@ internal static class F117NativeUi
         }
     }
 
+    // The centre panel's rect on the 1024 x 512 canvas, from the top left, built from its own
+    // position, size, scale and turn (the prefab's root scale is 0, so world corners are no use).
+    private static Rect CentreRect(RectTransform panel)
+    {
+        Vector2 size = new Vector2(panel.sizeDelta.x * panel.localScale.x, panel.sizeDelta.y * panel.localScale.y);
+        float turn = Mathf.Abs(Mathf.DeltaAngle(panel.localEulerAngles.z, 0f));
+        if (Mathf.Abs(turn - 90f) < 0.01f)
+            size = new Vector2(size.y, size.x);
+        Vector2 centre = new Vector2(512f + panel.anchoredPosition.x, 256f - panel.anchoredPosition.y);
+        return new Rect(centre - size / 2f, size);
+    }
+
+    // Each centre panel sits inside the grid and clear of the others; only the engine page reaches
+    // the lever's corner, and there each engine's state line (centred in its column) must stay
+    // clear of the lever.
+    private static IEnumerable<string> CentreLayoutProblems(Transform canvas)
+    {
+        const float slack = 0.5f;
+        var rects = new List<KeyValuePair<string, Rect>>();
+        foreach (string path in CentrePanels)
+        {
+            RectTransform panel = canvas.Find(path) as RectTransform;
+            if (panel == null)
+            {
+                yield return "centre display panel " + path + " is missing";
+                continue;
+            }
+            Rect rect = CentreRect(panel);
+            if (rect.xMin < CentreGrid.xMin - slack || rect.xMax > CentreGrid.xMax + slack ||
+                rect.yMin < CentreGrid.yMin - slack || rect.yMax > CentreGrid.yMax + slack)
+                yield return "centre display panel " + path + " leaves the centre grid";
+            if (path != EnginePanelPath && rect.Overlaps(LeverKeepOut))
+                yield return "centre display panel " + path + " is under the lever";
+            rects.Add(new KeyValuePair<string, Rect>(path, rect));
+        }
+        for (int first = 0; first < rects.Count; first++)
+            for (int second = first + 1; second < rects.Count; second++)
+                if (rects[first].Value.Overlaps(rects[second].Value))
+                    yield return "centre display panels " + rects[first].Key + " and " + rects[second].Key + " overlap";
+        RectTransform engines = canvas.Find(EnginePanelPath) as RectTransform;
+        if (engines == null)
+            yield break;
+        Rect page = CentreRect(engines);
+        float column = (engines.sizeDelta.x - EngineColumnSpacing) / 2f;
+        float scale = engines.localScale.x;
+        foreach (float centre in new[] { column / 2f, column + EngineColumnSpacing + column / 2f })
+        {
+            float left = page.xMin + (centre - EngineStateHalfWidth) * scale;
+            float right = page.xMin + (centre + EngineStateHalfWidth) * scale;
+            if (right > LeverKeepOut.xMin && left < LeverKeepOut.xMax && page.yMin < LeverKeepOut.yMax)
+                yield return "an engine state line on the centre display is under the lever";
+        }
+    }
+
     private static void ArrangeScreenPanels(GameObject root)
     {
         Component screen = FindComponent(root, "TacScreen");
@@ -717,21 +1185,359 @@ internal static class F117NativeUi
         }
     }
 
-    // The station diagram (weaponPanel, PylonIndicator) as the F-117 has it: two weapon bays side by
-    // side under the fuselage, HardpointIndex 0 = left bay, 1 = right bay. The stock panel draws the
-    // SFB-81's four stations; here the F-117 front profile replaces its silhouette, each bay gets a
-    // marker over the bay and a line down and out to its box, the two unused boxes and stations are
-    // hidden, and the two boxes are named after the bays. The colours stay the game's: PylonIndicator
-    // tints every image of a hardpoint's set, so the right bay's set takes the route lines it uses.
+    // THREATS card: the full-width bottom band of the centre display (canvas x 20..780, y 222.6..490).
+    // Made here as text and images in the stock screen style (the stock label's font, material and
+    // green); the runtime plugin fills it. Its children use square units (x scale 1.163 on the card,
+    // so text keeps its proportions on the glass), from the card's top left. Column edges, rows and
+    // sizes follow the v4 layout (stealth-readout in_screen_v4.py) at a 26.7-unit row font.
+    private const string ThreatsPath = "Canvas/F117Threats";
+    private const string ThreatsStyleLabel = "Canvas/StatusGauges/Fuel/Title Fuel";
+    private const string ThreatBoxPath = UiRoot + "/F117_ThreatBox.png";
+    private const float CentreAspect = 1.163f;
+    private static readonly Vector2 ThreatsPosition = new Vector2(-112f, -100.3f);
+    private static readonly Vector2 ThreatsSize = new Vector2(653.5f, 267.4f);
+    internal const int ThreatRowCount = 4;
+    private const float ThreatRowFont = 26.7f;
+    private const float ThreatTitleFont = 28.4f;
+    private const float ThreatHeadFont = 19.5f;
+    private const float ThreatMargin = 24.8f;
+    private const float ThreatTop = 14.3f;
+    private const float ThreatHeaderY = 55.3f;
+    private const float ThreatRuleY = 80.2f;
+    private const float ThreatRow0 = 92.7f;
+    private const float ThreatRowStep = 44.56f;
+    private const float ThreatCellPad = 3.56f;
+    private static readonly Vector2 ThreatCellBox = new Vector2(80.1f, 35.6f);
+    private static readonly Vector2 ThreatTagSize = new Vector2(160f, 26f);
+    private static readonly Vector2 ThreatTagPad = new Vector2(10.7f, 7.1f);
+    private static readonly string[] ThreatColumns = { "Radar", "Visual", "IR", "Dist" };
+    private static readonly string[] ThreatHeaders = { "RADAR KM", "VISUAL KM", "IR KM", "DIST KM" };
+    private static readonly float[] ThreatColumnEdges = { 302.0f, 426.0f, 526.2f, 628.7f };
+    private static readonly string[] ThreatBoxColumns = { "Radar", "Visual", "IR" };
+    private const int TmpLeft = 1, TmpCentre = 2, TmpRight = 4, TmpTop = 256, TmpConverted = 65535;
+
+    // Cell box: white 8 x 8 sprite, sliced with a 2-pixel border, solid centre; the runtime shows the
+    // outline (JAM) by turning fillCenter off.
+    private static Sprite CreateThreatBoxSprite()
+    {
+        var texture = new Texture2D(8, 8, TextureFormat.RGBA32, false);
+        texture.SetPixels32(Enumerable.Repeat(new Color32(255, 255, 255, 255), 64).ToArray());
+        byte[] bytes = texture.EncodeToPNG();
+        UnityEngine.Object.DestroyImmediate(texture);
+        Directory.CreateDirectory(UiRoot);
+        if (!File.Exists(ThreatBoxPath) || !File.ReadAllBytes(ThreatBoxPath).SequenceEqual(bytes))
+            File.WriteAllBytes(ThreatBoxPath, bytes);
+        AssetDatabase.ImportAsset(ThreatBoxPath, ImportAssetOptions.ForceSynchronousImport);
+        TextureImporter importer = AssetImporter.GetAtPath(ThreatBoxPath) as TextureImporter;
+        if (importer == null)
+            throw new InvalidOperationException(ThreatBoxPath + " has no TextureImporter.");
+        importer.textureType = TextureImporterType.Sprite;
+        importer.spriteImportMode = SpriteImportMode.Single;
+        var settings = new TextureImporterSettings();
+        importer.ReadTextureSettings(settings);
+        settings.spriteMeshType = SpriteMeshType.FullRect;
+        settings.spriteAlignment = (int)SpriteAlignment.Center;
+        settings.spritePixelsPerUnit = 100f;
+        settings.spriteBorder = new Vector4(2f, 2f, 2f, 2f);
+        settings.spriteExtrude = 0;
+        importer.SetTextureSettings(settings);
+        importer.mipmapEnabled = false;
+        importer.isReadable = false;
+        importer.filterMode = FilterMode.Point;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.SaveAndReimport();
+        return LoadSprite(ThreatBoxPath);
+    }
+
+    private static RectTransform ThreatRect(string name, Transform parent, Vector2 anchor, Vector2 pivot,
+        Vector2 position, Vector2 size)
+    {
+        var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+        rect.SetParent(parent, false);
+        rect.anchorMin = rect.anchorMax = anchor;
+        rect.pivot = pivot;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+        rect.localEulerAngles = Vector3.zero;
+        rect.localScale = Vector3.one;
+        return rect;
+    }
+
+    // A game style applier (TextStyleApplier and the like) repaints its text in the theme's colour.
+    private static bool IsStyleApplier(Component component)
+    {
+        for (Type type = component == null ? null : component.GetType(); type != null; type = type.BaseType)
+            if (type.Name == "StyleApplierBase")
+                return true;
+        return false;
+    }
+
+    // A copy of the stock label (same font asset, material and green), retargeted. A text whose
+    // colour the runtime sets (unstyled) loses the game's style applier, which would repaint it.
+    private static RectTransform ThreatText(GameObject style, string name, Transform parent, Vector2 pivot,
+        Vector2 position, Vector2 size, float fontSize, int horizontal, string text, bool black = false,
+        bool unstyled = false)
+    {
+        GameObject clone = UnityEngine.Object.Instantiate(style, parent, false);
+        clone.name = name;
+        clone.SetActive(true);
+        foreach (Transform child in clone.transform.Cast<Transform>().ToList())
+            UnityEngine.Object.DestroyImmediate(child.gameObject);
+        if (unstyled)
+        {
+            List<Component> appliers = clone.GetComponents<Component>().Where(IsStyleApplier).ToList();
+            if (appliers.Count == 0)
+                throw new InvalidOperationException(ThreatsStyleLabel + " has no style applier; the F-117 THREATS " +
+                    name + " text no longer matches the game.");
+            foreach (Component applier in appliers)
+                UnityEngine.Object.DestroyImmediate(applier);
+        }
+        var rect = (RectTransform)clone.transform;
+        rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
+        rect.pivot = pivot;
+        rect.anchoredPosition = position;
+        rect.sizeDelta = size;
+        rect.localEulerAngles = Vector3.zero;
+        rect.localScale = Vector3.one;
+        SerializedObject data = new SerializedObject(FindTextComponent(clone.transform));
+        SetString(data, "m_text", text);
+        Set(data, "m_fontSize", fontSize);
+        Set(data, "m_fontSizeBase", fontSize);
+        Set(data, "m_enableAutoSizing", false);
+        Set(data, "m_HorizontalAlignment", horizontal);
+        Set(data, "m_VerticalAlignment", TmpTop);
+        Set(data, "m_textAlignment", TmpConverted);
+        if (data.FindProperty("m_TextWrappingMode") != null)
+            Set(data, "m_TextWrappingMode", 0);
+        else
+            Set(data, "m_enableWordWrapping", false);
+        Set(data, "m_overflowMode", 0);
+        if (black)
+        {
+            Require(data, "m_fontColor").colorValue = Color.black;
+            Require(data, "m_fontColor32").colorValue = Color.black;
+        }
+        data.ApplyModifiedPropertiesWithoutUndo();
+        return rect;
+    }
+
+    private static Image ThreatImage(RectTransform rect, Sprite sprite, Color colour)
+    {
+        Image image = rect.gameObject.AddComponent<Image>();
+        image.sprite = sprite;
+        image.type = sprite != null && sprite.border != Vector4.zero ? Image.Type.Sliced : Image.Type.Simple;
+        image.fillCenter = true;
+        image.color = colour;
+        image.raycastTarget = false;
+        return image;
+    }
+
+    private static void BuildThreatsCard(GameObject root, Sprite boxSprite)
+    {
+        Transform canvas = FindComponent(root, "TacScreen").transform;
+        Transform Need(string path)
+        {
+            Transform found = canvas.Find(path);
+            if (found == null)
+                throw new InvalidOperationException(StockTacScreen + " has no " + path +
+                    "; the F-117 THREATS card no longer matches the game.");
+            return found;
+        }
+
+        GameObject style = Need(ThreatsStyleLabel).gameObject;
+        Color green = new SerializedObject(FindTextComponent(style.transform)).FindProperty("m_fontColor").colorValue;
+        Image stockFrame = Need(StatusGaugesPath).GetComponent<Image>() ?? Need(StationRoot).GetComponent<Image>();
+        if (stockFrame == null || stockFrame.sprite == null)
+            throw new InvalidOperationException(StockTacScreen + " " + StatusGaugesPath + " has no framed Image to copy.");
+
+        Transform irads = Need(IradsWindowPath);
+        var card = ThreatRect("F117Threats", irads.parent, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            ThreatsPosition, ThreatsSize);
+        card.localScale = new Vector3(CentreAspect, 1f, 1f);
+        card.SetSiblingIndex(irads.GetSiblingIndex());
+        Image frame = card.gameObject.AddComponent<Image>();
+        frame.sprite = stockFrame.sprite;
+        frame.type = stockFrame.type;
+        frame.fillCenter = stockFrame.fillCenter;
+        frame.pixelsPerUnitMultiplier = stockFrame.pixelsPerUnitMultiplier;
+        frame.color = stockFrame.color;
+        frame.material = stockFrame.material;
+        frame.raycastTarget = false;
+
+        float width = ThreatsSize.x;
+        ThreatText(style, "Title", card, new Vector2(0.5f, 1f), new Vector2(width / 2f, -8.9f),
+            new Vector2(300f, 36f), ThreatTitleFont, TmpCentre, "THREATS");
+        ThreatText(style, "Rcs", card, new Vector2(0f, 1f), new Vector2(ThreatMargin, -ThreatTop),
+            new Vector2(230f, 26f), ThreatHeadFont, TmpLeft, string.Empty);
+        // The tag's green box is drawn first (a sibling just before the black text), right-aligned
+        // with the text; the runtime sets its width to the text's plus ThreatTagPad.x.
+        RectTransform tagBox = ThreatRect("TagBox", card, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(ThreatColumnEdges[3] + ThreatTagPad.x / 2f, -ThreatTop + ThreatTagPad.y / 2f),
+            ThreatTagSize + ThreatTagPad);
+        ThreatImage(tagBox, null, green);
+        tagBox.gameObject.SetActive(false);
+        RectTransform tag = ThreatText(style, "Tag", card, new Vector2(1f, 1f), new Vector2(ThreatColumnEdges[3], -ThreatTop),
+            ThreatTagSize, ThreatHeadFont, TmpRight, string.Empty, black: true, unstyled: true);
+        tag.gameObject.SetActive(false);
+
+        RectTransform header = ThreatRect("Header", card, new Vector2(0f, 1f), new Vector2(0f, 1f), Vector2.zero, Vector2.zero);
+        for (int column = 0; column < ThreatColumns.Length; column++)
+            ThreatText(style, ThreatColumns[column], header, new Vector2(1f, 1f),
+                new Vector2(ThreatColumnEdges[column], -ThreatHeaderY), new Vector2(130f, 26f), ThreatHeadFont, TmpRight,
+                ThreatHeaders[column]);
+        ThreatImage(ThreatRect("Rule", card, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(21.4f, -ThreatRuleY),
+            new Vector2(width - 42.8f, 1.5f)), null, green);
+
+        for (int index = 0; index < ThreatRowCount; index++)
+        {
+            RectTransform row = ThreatRect("Row" + index, card, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(0f, -(ThreatRow0 + ThreatRowStep * index - ThreatCellPad)), Vector2.zero);
+            ThreatText(style, "Name", row, new Vector2(0f, 1f), new Vector2(ThreatMargin, -ThreatCellPad),
+                new Vector2(250f, 34f), ThreatRowFont, TmpLeft, string.Empty);
+            for (int column = 0; column < ThreatColumns.Length; column++)
+            {
+                // A highlight box is drawn first (a sibling just before its number), in the row's
+                // space: top-right 7.1 right of the cell's right edge at the row top, ThreatCellBox
+                // in size, so it stays clear of the neighbouring columns.
+                if (ThreatBoxColumns.Contains(ThreatColumns[column]))
+                {
+                    RectTransform box = ThreatRect(ThreatColumns[column] + "Box", row, new Vector2(0f, 1f), Vector2.one,
+                        new Vector2(ThreatColumnEdges[column] + 7.1f, 0f), ThreatCellBox);
+                    ThreatImage(box, boxSprite, green);
+                    box.gameObject.SetActive(false);
+                }
+                ThreatText(style, ThreatColumns[column], row, new Vector2(1f, 1f),
+                    new Vector2(ThreatColumnEdges[column], -ThreatCellPad), new Vector2(110f, 34f), ThreatRowFont,
+                    TmpRight, string.Empty, unstyled: ThreatBoxColumns.Contains(ThreatColumns[column]));
+            }
+        }
+
+        // The boot hides the card with the other panels and brings it back with them.
+        Component boot = FindComponent(root, "BootHandler");
+        if (boot == null)
+            throw new InvalidOperationException(StockTacScreen + " has no BootHandler.");
+        card.gameObject.AddComponent<CanvasGroup>();
+        SerializedObject bootData = new SerializedObject(boot);
+        SerializedProperty bootObjects = Require(bootData, "bootObjects");
+        bootObjects.arraySize++;
+        bootObjects.GetArrayElementAtIndex(bootObjects.arraySize - 1).objectReferenceValue = card.gameObject;
+        bootData.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    // Every object of the THREATS card contract, with its component. Each box is the sibling just
+    // before its text, so the text draws over it (a child would draw over its own number).
+    private static IEnumerable<string> ThreatsContractProblems(Transform canvas, GameObject root)
+    {
+        var needs = new List<KeyValuePair<string, string>>
+        {
+            new KeyValuePair<string, string>(ThreatsPath, "Image"),
+            new KeyValuePair<string, string>(ThreatsPath, "CanvasGroup"),
+            new KeyValuePair<string, string>(ThreatsPath + "/Title", "TextMeshProUGUI"),
+            new KeyValuePair<string, string>(ThreatsPath + "/Rcs", "TextMeshProUGUI"),
+            new KeyValuePair<string, string>(ThreatsPath + "/TagBox", "Image"),
+            new KeyValuePair<string, string>(ThreatsPath + "/Tag", "TextMeshProUGUI"),
+            new KeyValuePair<string, string>(ThreatsPath + "/Rule", "Image")
+        };
+        needs.AddRange(ThreatColumns.Select(column =>
+            new KeyValuePair<string, string>(ThreatsPath + "/Header/" + column, "TextMeshProUGUI")));
+        var boxed = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>(ThreatsPath + "/TagBox", ThreatsPath + "/Tag") };
+        for (int index = 0; index < ThreatRowCount; index++)
+        {
+            string row = ThreatsPath + "/Row" + index;
+            needs.Add(new KeyValuePair<string, string>(row + "/Name", "TextMeshProUGUI"));
+            foreach (string column in ThreatColumns)
+                needs.Add(new KeyValuePair<string, string>(row + "/" + column, "TextMeshProUGUI"));
+            foreach (string column in ThreatBoxColumns)
+            {
+                needs.Add(new KeyValuePair<string, string>(row + "/" + column + "Box", "Image"));
+                boxed.Add(new KeyValuePair<string, string>(row + "/" + column + "Box", row + "/" + column));
+            }
+        }
+        foreach (KeyValuePair<string, string> need in needs)
+        {
+            Transform found = canvas.Find(need.Key);
+            if (found == null || !(found is RectTransform) ||
+                !found.GetComponents<Component>().Any(component => component != null && component.GetType().Name == need.Value))
+                yield return "THREATS card object " + need.Key + " is missing or has no " + need.Value;
+        }
+        foreach (KeyValuePair<string, string> pair in boxed)
+        {
+            Transform box = canvas.Find(pair.Key);
+            Transform text = canvas.Find(pair.Value);
+            if (box == null || text == null)
+                continue;
+            if (box.parent != text.parent || box.GetSiblingIndex() + 1 != text.GetSiblingIndex())
+                yield return "THREATS card " + pair.Key + " is not the sibling just before " + pair.Value + " (it would hide the text)";
+            if (box.gameObject.activeSelf)
+                yield return "THREATS card " + pair.Key + " is not hidden by default";
+            if (text.GetComponentsInChildren<Image>(true).Length > 0)
+                yield return "THREATS card " + pair.Value + " has an Image child, which would draw over its text";
+        }
+        // The runtime sets these texts' colour (black on a lit box); a game style applier would
+        // repaint them green on green. Every other text keeps the game's style.
+        var unstyled = new List<string> { ThreatsPath + "/Tag" };
+        for (int index = 0; index < ThreatRowCount; index++)
+            unstyled.AddRange(ThreatBoxColumns.Select(column => ThreatsPath + "/Row" + index + "/" + column));
+        foreach (string path in unstyled)
+        {
+            Transform text = canvas.Find(path);
+            if (text != null && text.GetComponents<Component>().Any(IsStyleApplier))
+                yield return "THREATS card " + path + " has a game style applier (it would repaint the runtime's colour)";
+        }
+        Transform tag = canvas.Find(ThreatsPath + "/Tag");
+        if (tag != null && tag.gameObject.activeSelf)
+            yield return "THREATS card Tag is not hidden by default";
+        RectTransform tagRect = tag as RectTransform;
+        RectTransform tagBoxRect = canvas.Find(ThreatsPath + "/TagBox") as RectTransform;
+        if (tagRect != null && tagBoxRect != null &&
+            (tagBoxRect.anchorMin != tagRect.anchorMin || tagBoxRect.anchorMax != tagRect.anchorMax ||
+             Mathf.Abs(tagBoxRect.pivot.x - 1f) > 1e-4f ||
+             (tagBoxRect.sizeDelta - (tagRect.sizeDelta + ThreatTagPad)).magnitude > 0.01f ||
+             Mathf.Abs(tagBoxRect.anchoredPosition.x - (tagRect.anchoredPosition.x + ThreatTagPad.x / 2f)) > 0.01f))
+            yield return "THREATS card TagBox is not right-aligned with the Tag, padded by " + ThreatTagPad;
+        for (int index = 0; index < ThreatRowCount; index++)
+            foreach (string column in ThreatBoxColumns)
+            {
+                Transform box = canvas.Find(ThreatsPath + "/Row" + index + "/" + column + "Box");
+                Image image = box == null ? null : box.GetComponent<Image>();
+                if (image == null)
+                    continue;
+                if (image.type != Image.Type.Sliced || image.sprite == null || image.sprite.border.x < 1f ||
+                    image.sprite.border.y < 1f || image.sprite.border.z < 1f || image.sprite.border.w < 1f ||
+                    !image.fillCenter)
+                    yield return "THREATS card box in Row" + index + "/" + column +
+                        " is not a filled 9-sliced frame (the runtime outlines it with fillCenter)";
+            }
+        Transform card = canvas.Find(ThreatsPath);
+        Transform irads = canvas.Find(IradsWindowPath);
+        if (card != null && irads != null && (card.parent != irads.parent || card.GetSiblingIndex() > irads.GetSiblingIndex()))
+            yield return "THREATS card is not under the IRADS window (a camera picture must cover it)";
+        Component boot = FindComponent(root, "BootHandler");
+        SerializedProperty bootObjects = boot == null ? null : new SerializedObject(boot).FindProperty("bootObjects");
+        bool booted = false;
+        for (int index = 0; card != null && bootObjects != null && index < bootObjects.arraySize; index++)
+            booted |= bootObjects.GetArrayElementAtIndex(index).objectReferenceValue == card.gameObject;
+        if (!booted)
+            yield return "BootHandler.bootObjects does not list " + ThreatsPath + " (it would show during the cockpit boot)";
+    }
+
+    // The station diagram (weaponPanel, PylonIndicator) as the F-117 has it: the jet outline with a
+    // marker over each weapon bay (HardpointIndex 0 = left bay, 1 = right bay), in a thin frame under
+    // the engine page. The F-117 front profile replaces the SFB-81's silhouette; every stock box
+    // (LEFT/RIGHT WEAPON BAY, ARMED) and every route line to them is hidden: the bays' state reads
+    // from the markers, whose colours stay the game's (PylonIndicator tints every image of a set).
     private const string StationRoot = "Canvas/weaponPanel";
     private const string ProfileRoot = StationRoot + "/frontProfile";
-    private const string LeftBox = StationRoot + "/outerLeftWeaponBox";
     private const string RightBox = StationRoot + "/rearWeaponBayBox";
 
     private static readonly string[] HiddenStations =
     {
         StationRoot + "/frontWeaponBayBox", StationRoot + "/outerRightWeaponBox",
-        ProfileRoot + "/hardpoint2", ProfileRoot + "/line2", ProfileRoot + "/hardpoint3", ProfileRoot + "/line3"
+        StationRoot + "/outerLeftWeaponBox", RightBox,
+        ProfileRoot + "/hardpoint2", ProfileRoot + "/line2", ProfileRoot + "/hardpoint3", ProfileRoot + "/line3",
+        ProfileRoot + "/line0", ProfileRoot + "/line02", ProfileRoot + "/line01",
+        ProfileRoot + "/line1", ProfileRoot + "/line31", ProfileRoot + "/line32"
     };
 
     internal sealed class StationRect
@@ -750,34 +1556,17 @@ internal static class F117NativeUi
         }
     }
 
-    // frontProfile keeps its stock turn and scale (270 degrees, 0.353); its rect takes the profile's
-    // 1024 x 192 proportions at 0.7553 units per image pixel, so the aircraft spans about 300 texels,
-    // and moves up to the top of the panel. Children are centred on the profile (units of the
-    // profile: x right, y up). Bays in the image (render front_profile.json): 32.7 px either side of
-    // the centre line, belly 77.8 px below the centre; boxes: centres 200 and 202 units out, tops
-    // 235.8 units below the centre.
+    // frontProfile keeps its stock turn and scale (270 degrees, 0.353) and its rect the profile's
+    // 1024 x 192 proportions (0.7553 units per image pixel); it leaves the panel's layout group and
+    // sits at the frame's centre (outline 288 x 48 canvas units, 6 clear above and below). Bay
+    // markers are centred on the profile (profile units, x right, y up): 32.7 image px either side of
+    // the centre line, belly 77.8 px below the centre (render front_profile.json).
     internal static readonly StationRect[] StationRects =
     {
-        new StationRect(ProfileRoot, 78f, 0.4f, 773.4f, 145f),
+        new StationRect(ProfileRoot, 0f, 0f, 773.4f, 145f),
         new StationRect(ProfileRoot + "/hardpoint0", -24.7f, -54f, 200f, 100f, 0.08f, 0.2f),
-        new StationRect(ProfileRoot + "/hardpoint1", 24.7f, -54f, 200f, 100f, 0.08f, 0.2f),
-        new StationRect(ProfileRoot + "/line0", -24.7f, -110.4f, 3f, 92.8f, 1f, 1f),
-        new StationRect(ProfileRoot + "/line02", -112.35f, -155.3f, 178.3f, 3f, 1f, 1f),
-        new StationRect(ProfileRoot + "/line01", -200f, -194.8f, 3f, 82f, 1f, 1f),
-        new StationRect(ProfileRoot + "/line1", 24.7f, -110.4f, 3f, 92.8f, 1f, 1f),
-        new StationRect(ProfileRoot + "/line31", 113.35f, -155.3f, 180.3f, 3f, 1f, 1f),
-        new StationRect(ProfileRoot + "/line32", 202f, -194.8f, 3f, 82f, 1f, 1f)
+        new StationRect(ProfileRoot + "/hardpoint1", 24.7f, -54f, 200f, 100f, 0.08f, 0.2f)
     };
-
-    // Box labels: the stock text, two lines, then the arming state under it, 40 % larger (12 texels).
-    private static readonly KeyValuePair<string, string>[] StationLabels =
-    {
-        new KeyValuePair<string, string>(LeftBox + "/Text (TMP)", "LEFT\nWEAPON BAY"),
-        new KeyValuePair<string, string>(RightBox + "/Text (TMP)", "RIGHT\nWEAPON BAY")
-    };
-    private const float StationTextScale = 0.85f;
-    private const float StationTitleX = 21f;
-    private const float StationStateX = -8f;
 
     // The right bay's set (HardpointIndex 1) gets the right-hand route (stock line31/line32, from the
     // unused outer-right station's set) in place of the stock rear-bay route.
@@ -829,23 +1618,12 @@ internal static class F117NativeUi
             rect.sizeDelta = station.Size;
         }
 
-        foreach (KeyValuePair<string, string> label in StationLabels)
-        {
-            Component text = FindTextComponent(Need(label.Key));
-            SerializedObject data = new SerializedObject(text);
-            SetString(data, "m_text", label.Value);
-            data.ApplyModifiedPropertiesWithoutUndo();
-        }
-        foreach (string box in new[] { LeftBox, RightBox })
-        {
-            foreach (string child in new[] { "Text (TMP)", "Text (TMP) (1)" })
-            {
-                RectTransform rect = (RectTransform)Need(box + "/" + child);
-                rect.localScale = new Vector3(StationTextScale, StationTextScale, 1f);
-                rect.anchoredPosition = new Vector2(child == "Text (TMP)" ? StationTitleX : StationStateX,
-                    rect.anchoredPosition.y);
-            }
-        }
+        ((RectTransform)Need(StationRoot)).sizeDelta = WeaponPanelSize;
+        LayoutElement profileLayout = Need(ProfileRoot).GetComponent<LayoutElement>() ??
+                                      Need(ProfileRoot).gameObject.AddComponent<LayoutElement>();
+        profileLayout.ignoreLayout = true;
+        RectTransform profileRect = (RectTransform)Need(ProfileRoot);
+        profileRect.anchorMin = profileRect.anchorMax = profileRect.pivot = centre;
 
         Component pylons = FindComponent(root, "PylonIndicator");
         if (pylons == null)
@@ -958,17 +1736,29 @@ internal static class F117NativeUi
             if (hidden == null || hidden.gameObject.activeSelf)
                 yield return "station-diagram element " + path + " is not hidden";
         }
+        RectTransform stations = screen.transform.Find(StationRoot) as RectTransform;
+        if (stations == null || (stations.sizeDelta - WeaponPanelSize).magnitude > 0.01f)
+            yield return "the jet outline's frame is not cut to its thin band";
+        RectTransform outline = profile as RectTransform;
+        LayoutElement outlineLayout = outline == null ? null : outline.GetComponent<LayoutElement>();
+        if (outline == null || outlineLayout == null || !outlineLayout.ignoreLayout || !CentreAnchored(outline) ||
+            outline.anchoredPosition.magnitude > 0.01f)
+            yield return "the jet outline is not placed at the centre of its frame, outside the panel's layout group";
         foreach (string problem in F117BootScreen.Problems(tacScreenPrefab))
+            yield return problem;
+        foreach (string problem in ScreenTargetProblems(screen))
             yield return problem;
     }
 
-    // The cockpit screen meshes show the stock screen material, whose emission map is the
-    // TacScreenRenderer render texture the screen camera draws into. The two cockpit warning lamps
+    // The cockpit screen meshes show the F-117 screen material, whose emission map is the F-117
+    // screen texture the screen camera draws into (CreateScreenTarget). The two cockpit warning lamps
     // (made by F117StockSystems.Install, which runs before this) are then put where the pilot sees
     // them: F117CockpitLamps.Place.
     internal static int BindCockpitScreens(GameObject aircraftRoot, GameObject tacScreenPrefab)
     {
-        Material screenMaterial = F117Blueprinter.GameAsset<Material>(StockScreenMaterial);
+        Material screenMaterial = AssetDatabase.LoadAssetAtPath<Material>(ScreenMaterialPath);
+        if (screenMaterial == null)
+            throw new InvalidOperationException(ScreenMaterialPath + " is missing; CreateTacScreen makes it.");
         Component cockpit = FindComponent(aircraftRoot, "Cockpit");
         if (cockpit == null)
             throw new InvalidOperationException("The F-117 prefab has no Cockpit component.");

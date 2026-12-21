@@ -57,13 +57,13 @@ internal static class F117BootScreen
 
     private static readonly Element[] Sequence =
     {
-        new Element(false, 1f, "> F-117A COLD START\n> MISSION COMPUTER ONLINE\n{new_line}"),
-        new Element(true, 1f, "> PILOT ........ {player_name}\n> THEATRE ...... {map_name}\n> FORCE ........ {faction}"),
+        new Element(false, 1f, "> F-117A COLD START\n> SENIOR TREND OFP .. LOADED\n> FLIGHT SOFTWARE ... BLACKNIGHT2U\n> BUILT IN USA BY AMERICANS\n{new_line}"),
+        new Element(true, 1f, "> PILOT ........ {player_name}\n> CREW CHIEF ... CANER_DX\n> THEATRE ...... {map_name}\n> FORCE ........ {faction}"),
         new Element(false, 3f, "{new_line}\n> FLIGHT CONTROLS, QUAD CHANNEL .. OK\n> INERTIAL NAVIGATION ALIGNED .. OK"),
         new Element(true, 1f, "> WEAPON BAYS .... {hardpoint_status}\n> RADAR ECM ...... {jammer_status}\n> IR TURRET ...... {designator_status}"),
         new Element(false, 3f, "{hud_start}{new_line}\n> LOW OBSERVABLE CHECKS\n>   ANTENNAS RETRACTED\n>   EXTERIOR LIGHTS OFF"),
         new Element(true, 1f, "> ENGINES, LEFT AND RIGHT .. OK\n> FUEL SYSTEM .............. OK"),
-        new Element(false, 2f, "{new_line}\n> ALL SYSTEMS READY")
+        new Element(false, 2f, "> ALL SYSTEMS READY")
     };
 
     internal static ScriptableObject CreateBootSequence()
@@ -188,6 +188,17 @@ internal static class F117BootScreen
             new SerializedObject(bootPlayer).FindProperty("m_VideoClip")?.objectReferenceValue;
         if (bootClip == null || AssetDatabase.GetAssetPath(bootClip) != BootVideoPath)
             yield return "the boot video player does not play " + BootVideoPath;
+        // The boot releases this texture before it brings the panels back, without a check.
+        if (bootPlayer == null || new SerializedObject(bootPlayer).FindProperty("m_TargetTexture")?.objectReferenceValue == null)
+            yield return "the boot video player has no target texture";
+        // BootHandler.Start sets every listed panel's CanvasGroup alpha without a check.
+        SerializedProperty panels = new SerializedObject(boot).FindProperty("bootObjects");
+        for (int index = 0; panels != null && index < panels.arraySize; index++)
+        {
+            GameObject panel = panels.GetArrayElementAtIndex(index).objectReferenceValue as GameObject;
+            if (panel == null || panel.GetComponent<CanvasGroup>() == null)
+                yield return "BootHandler.bootObjects entry " + index + " is empty or has no CanvasGroup";
+        }
         RectTransform screen = BootScreenRect(tacScreenPrefab);
         if (screen == null || !Mathf.Approximately(screen.localScale.x, BootScreenScale) ||
             (screen.anchoredPosition - BootScreenPosition(screen)).sqrMagnitude > 0.01f)

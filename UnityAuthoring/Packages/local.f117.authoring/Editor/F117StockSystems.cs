@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 using static F117AuthoringUtil;
 
 // Components that every stock aircraft carries and that game code reaches without checking
-// whether they exist. The published F-117 had neither:
+// whether they exist. The published F-117 had none of them:
 //
 //   CockpitWarningLights  PhysicalTerrainWarning.Initialize subscribes to
 //                         aircraft.cockpitWarningLights.OnTerrainWarningOn. Only
@@ -15,6 +15,9 @@ using static F117AuthoringUtil;
 //                         the 3D HUD set-up throws and the status display is never initialised.
 //   NavLights             Aircraft.ToggleNavLights fetches GetComponentInChildren<NavLights>()
 //                         and calls ToggleNavLights() on the result.
+//   TacScreenAudioSource  BootHandler.Start runs the cockpit start-up only when it finds this
+//                         speaker. Without it the boot never runs on a runway start, so the 3D
+//                         HUD's loading panel (its placeholder app name) is never hidden.
 //
 // The lamp materials, the terrain clip and every light number are the ones on the stock scaffold
 // aircraft. The census at the end compares the component types of the finished aircraft with
@@ -63,6 +66,10 @@ internal static class F117StockSystems
     private const int ControlNever = 0;
     private const int ControlAuto = 1;
 
+    // ---- cockpit start-up speaker -----------------------------------------------------------
+
+    internal const string TacScreenAudioName = "F117_TacScreenAudioSource";
+
     // ---- census ------------------------------------------------------------------------------
 
     // The stock aircraft prefabs the census is taken from.
@@ -82,10 +89,6 @@ internal static class F117StockSystems
         // removes itself; nothing else reads it. The F-117's particle systems (wheel dust,
         // scrape sparks) never render. ParticleProblems below fails the build as soon as one does.
         { "SetGlobalParticles", "no rendering particle system to register" },
-        // Speaker for the cockpit start-up sequence. BootHandler.Start and
-        // CameraStateManager both go through TryGetLocalAudioSource, which reports absence
-        // instead of throwing; without it the aircraft simply spawns with its systems running.
-        { "TacScreenAudioSource", "start-up sequence is not offered; both readers check for absence" },
         // Distance-based mesh swapping. The F-117 model has one level of detail and the assembler
         // removes the scaffold's groups with the scaffold meshes. No game code reads the type.
         { "LODGroup", "single level of detail; no game code reads it" }
@@ -95,7 +98,49 @@ internal static class F117StockSystems
     {
         InstallWarningLights(root);
         int lights = InstallNavLights(root);
-        return "cockpit warning lamps bound; " + lights + " navigation and landing lights";
+        InstallTacScreenAudio(root);
+        return "cockpit warning lamps bound; " + lights + " navigation and landing lights; start-up speaker";
+    }
+
+    // The stock speaker: a child of the Cockpit object at the tactical display, carrying a copy of
+    // the scaffold's own source (3D, 2-3 m, game mixer group) and TacScreenAudioSource pointing at it.
+    internal static Component InstallTacScreenAudio(GameObject root)
+    {
+        foreach (Component stale in FindComponents(root, "TacScreenAudioSource"))
+            UnityEngine.Object.DestroyImmediate(stale, true);
+        Transform staleHost = FindDeep(root.transform, TacScreenAudioName);
+        if (staleHost != null)
+            UnityEngine.Object.DestroyImmediate(staleHost.gameObject, true);
+
+        Component cockpit = FindComponent(root, "Cockpit");
+        Renderer screen = cockpit == null
+            ? null
+            : Require(new SerializedObject(cockpit), "tacScreenRender").objectReferenceValue as Renderer;
+        MeshFilter screenFilter = screen == null ? null : screen.GetComponent<MeshFilter>();
+        if (screenFilter == null || screenFilter.sharedMesh == null)
+            throw new InvalidOperationException("The start-up speaker needs the Cockpit and its tactical display mesh.");
+
+        Component stock = FindComponent(F117StockBase.Scaffold(), "TacScreenAudioSource");
+        AudioSource stockSource = stock == null
+            ? null
+            : Require(new SerializedObject(stock), "source").objectReferenceValue as AudioSource;
+        if (stockSource == null)
+            throw new InvalidOperationException("The stock " + F117StockBase.ScaffoldAircraft +
+                " has no TacScreenAudioSource with a source to copy.");
+
+        GameObject host = new GameObject(TacScreenAudioName);
+        host.layer = cockpit.gameObject.layer;
+        host.transform.SetParent(cockpit.transform, false);
+        host.transform.SetPositionAndRotation(
+            screenFilter.transform.TransformPoint(screenFilter.sharedMesh.bounds.center), cockpit.transform.rotation);
+        AudioSource source = host.AddComponent<AudioSource>();
+        EditorUtility.CopySerialized(stockSource, source);
+
+        Component speaker = AddRuntimeComponent(host, "TacScreenAudioSource");
+        SerializedObject data = new SerializedObject(speaker);
+        Set(data, "source", source);
+        data.ApplyModifiedPropertiesWithoutUndo();
+        return speaker;
     }
 
     internal static Component InstallWarningLights(GameObject root)
@@ -445,6 +490,24 @@ internal static class F117StockSystems
                         yield return "NavLights entry " + index + " has an empty or foreign object";
                 }
             }
+        }
+
+        // TryGetLocalAudioSource throws when the speaker has no source, and CameraStateManager calls
+        // it on every camera switch.
+        Component[] speakers = FindComponents(prefab, "TacScreenAudioSource");
+        Component cockpitSystem = FindComponent(prefab, "Cockpit");
+        if (speakers.Length != 1)
+            yield return "expected one TacScreenAudioSource, found " + speakers.Length;
+        else
+        {
+            AudioSource source = Require(new SerializedObject(speakers[0]), "source").objectReferenceValue as AudioSource;
+            if (source == null || source.gameObject != speakers[0].gameObject)
+                yield return "TacScreenAudioSource.source is not the AudioSource beside it";
+            else if (!source.enabled || source.playOnAwake || source.loop || source.outputAudioMixerGroup == null)
+                yield return "the start-up speaker is not set up like the stock one";
+            if (!speakers[0].gameObject.activeSelf || cockpitSystem == null ||
+                speakers[0].transform.parent != cockpitSystem.transform)
+                yield return "the start-up speaker is not an active child of the Cockpit object";
         }
 
         Type lightData = FindRuntimeType(AdditionalLightData);

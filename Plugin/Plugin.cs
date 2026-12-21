@@ -20,7 +20,7 @@ namespace Blacknight2u.F117Nighthawk
     {
         public const string PluginGuid = "blacknight2u.f117a.nighthawk";
         public const string PluginName = "F-117A Nighthawk";
-        public const string PluginVersion = "0.8.0";
+        public const string PluginVersion = "0.9.0";
         internal const float DefaultFuelRatio = 0.25f;
         internal const string AircraftKey = "blacknight2u_F117A_Nighthawk";
         internal const string LightweightAgmMountKey = "AGM1_quad_internal";
@@ -91,7 +91,16 @@ namespace Blacknight2u.F117Nighthawk
         {
             Log = Logger;
             harmony = new Harmony(PluginGuid);
-            harmony.PatchAll(typeof(Plugin).Assembly);
+            // The bay-store RCS and drag prefixes go on first. Hardpoint.ModifyRCS/ModifyDrag are
+            // one-line forwarders; a patched caller (Hardpoint.SpawnMount,
+            // MountedMissile.AttachToHardpoint) compiled before them could carry an inlined copy
+            // that never reaches the prefix, so an internal store would keep its external RCS.
+            Type[] first = { typeof(InternalStoreRcsPatch), typeof(InternalStoreDragPatch) };
+            foreach (Type type in first)
+                harmony.CreateClassProcessor(type).Patch();
+            foreach (Type type in AccessTools.GetTypesFromAssembly(typeof(Plugin).Assembly))
+                if (Array.IndexOf(first, type) < 0)
+                    harmony.CreateClassProcessor(type).Patch();
             Logger.LogInfo(PluginName + " " + PluginVersion + " runtime systems loaded; build " +
                 typeof(Plugin).Assembly.ManifestModule.ModuleVersionId.ToString("D") + ".");
         }
@@ -461,12 +470,14 @@ namespace Blacknight2u.F117Nighthawk
                 index + ".");
         }
 
+        // The left and right bays and their extended stations: one hardpoint each, on a bay socket.
         internal static bool IsF117InternalWeaponSet(HardpointSet set)
         {
-            if (set == null ||
+            if (set == null || set.hardpoints == null || set.hardpoints.Count != 1 ||
                 !string.Equals(set.name, "Left Weapon Bay", StringComparison.Ordinal) &&
-                !string.Equals(set.name, "Right Weapon Bay", StringComparison.Ordinal) ||
-                set.hardpoints == null || set.hardpoints.Count != 1)
+                !string.Equals(set.name, "Right Weapon Bay", StringComparison.Ordinal) &&
+                !string.Equals(set.name, F117BayCapacity.LeftExtendedStationName, StringComparison.Ordinal) &&
+                !string.Equals(set.name, F117BayCapacity.RightExtendedStationName, StringComparison.Ordinal))
                 return false;
 
             Hardpoint hardpoint = set.hardpoints[0];
@@ -963,6 +974,21 @@ namespace Blacknight2u.F117Nighthawk
         [HarmonyPrefix]
         private static bool Prefix(HardpointSet hardpointSet, Loadout.Mount mount, Aircraft ___aircraft)
         {
+            // An unvetted loadout (a hand-made mission file) can fill stations that preclude
+            // each other; the station that gives way spawns empty.
+            if (___aircraft != null && mount.MountType != MountType.Empty && Plugin.IsF117(___aircraft) &&
+                ___aircraft.weaponManager != null)
+            {
+                HardpointSet[] sets = ___aircraft.weaponManager.hardpointSets;
+                int index = sets == null ? -1 : Array.IndexOf(sets, hardpointSet);
+                bool[] blocked = F117BayCapacity.BlockedStations(sets, ___aircraft.loadout);
+                if (index >= 0 && index < blocked.Length && blocked[index])
+                {
+                    hardpointSet.RemoveMounts();
+                    return false;
+                }
+            }
+
             if (___aircraft == null || mount.MountType != MountType.Weapon ||
                 !Plugin.IsF117InternalWeaponSet(hardpointSet) ||
                 !Plugin.IsF117UnlockedStockMount(mount.WeaponMount))
@@ -1079,6 +1105,9 @@ namespace Blacknight2u.F117Nighthawk
         private Coroutine initialCameraRefresh;
         private float airborneEvidenceTime;
 
+        // True while any weapon-bay door is open; read by the THREATS card.
+        internal bool BaysOpen { get; private set; }
+
         public void Initialize(Aircraft owner)
         {
             if (initialized || initializationFailed)
@@ -1144,8 +1173,8 @@ namespace Blacknight2u.F117Nighthawk
             }
         }
 
-        // Doors listed by the bay hardpoints, grouped per hardpoint set. Every hardpoint of a
-        // bay opens the same doors, so a set's doors move together and count as one bay.
+        // Doors listed by the bay hardpoints, grouped per hardpoint set. The extended bays come
+        // after the left and right bays and reuse their doors, so they add no third bay.
         internal static BayDoor[][] FindWeaponBays(Aircraft owner, out HashSet<BayDoor> listed)
         {
             listed = new HashSet<BayDoor>();
@@ -1532,13 +1561,16 @@ namespace Blacknight2u.F117Nighthawk
             // Each bay counts once, by its widest-open door, however many door, rod and
             // actuator parts its hardpoint lists.
             float bayPenalty = 0f;
+            bool baysOpen = false;
             foreach (BayDoor[] bay in weaponBays)
             {
                 float bayOpen = 0f;
                 foreach (BayDoor door in bay)
                     bayOpen = Mathf.Max(bayOpen, OpenAmount(door));
                 bayPenalty += FullyOpenBayRcs * bayOpen;
+                baysOpen |= bayOpen > 0f;
             }
+            BaysOpen = baysOpen;
 
             float gearDeployment = aircraft.gearState == LandingGear.GearState.LockedRetracted ? 0f : 1f;
             if (GearFoldAmount != null && landingGears != null && landingGears.Length > 0)

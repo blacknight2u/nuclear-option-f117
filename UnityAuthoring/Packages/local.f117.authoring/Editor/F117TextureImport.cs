@@ -56,13 +56,6 @@ internal static class F117TextureImport
         }
     }
 
-    // Decal lettering is uncompressed and unmipped on purpose: the stencil text is unreadable with
-    // alpha mips and block compression. false keeps that; true ships BC7 without mips (about
-    // 1.0 MB instead of 4.2 MB per 1024 decal).
-    // static readonly, not const: the switch stays a plain edit, and the branch it guards is not
-    // compiled away as unreachable (CS0162).
-    internal static readonly bool CompressDecals = false;
-
     // Atlas and livery colour. BC7 keeps the near-black paint gradients that DXT1 bands; DXT1 is
     // what the other aircraft mods use and halves these textures.
     internal const TextureImporterFormat SkinColorFormat = TextureImporterFormat.BC7;
@@ -74,6 +67,8 @@ internal static class F117TextureImport
         string stem = Path.GetFileNameWithoutExtension(assetPath).ToLowerInvariant();
         bool skin = stem.StartsWith("f117_skin_", StringComparison.Ordinal) ||
             stem.StartsWith("f117_livery_", StringComparison.Ordinal);
+        bool cockpit = stem.StartsWith("f117_int_", StringComparison.Ordinal) ||
+            stem.StartsWith("gauge_glass", StringComparison.Ordinal);
         int size = skin ? 4096 : 1024;
 
         if (stem.EndsWith("_comp", StringComparison.Ordinal))
@@ -82,21 +77,19 @@ internal static class F117TextureImport
             return Make(Kind.Constant, 32, TextureImporterFormat.RGBA32, !stem.EndsWith("_ms", StringComparison.Ordinal), false, 0);
         if (stem.EndsWith("_normal", StringComparison.Ordinal) || stem.EndsWith("_norm", StringComparison.Ordinal) ||
             stem.EndsWith("_n", StringComparison.Ordinal))
-            return Make(Kind.Normal, size, TextureImporterFormat.DXT5, false, true, 16);
+            return Make(Kind.Normal, size, cockpit ? TextureImporterFormat.BC7 : TextureImporterFormat.DXT5, false, true, 16);
         if (stem.EndsWith("_dmg_b", StringComparison.Ordinal))
             return Make(Kind.DamageMask, size, TextureImporterFormat.DXT5, false, true, 16);
         if (stem.EndsWith("_ms", StringComparison.Ordinal) || stem.EndsWith("_mask", StringComparison.Ordinal))
             return Make(Kind.Finish, size, TextureImporterFormat.BC7, false, true, 16);
         if (stem.EndsWith("_ao", StringComparison.Ordinal) || stem.EndsWith("_occlusion", StringComparison.Ordinal))
-            return Make(Kind.Occlusion, size, TextureImporterFormat.DXT1, false, true, 8);
+            return cockpit
+                ? Make(Kind.Occlusion, size, TextureImporterFormat.BC7, false, true, 16)
+                : Make(Kind.Occlusion, size, TextureImporterFormat.DXT1, false, true, 8);
+        // Lettering, interior and exterior: BC7 with mips; Apply keeps the alpha-tested coverage in
+        // every mip. The cockpit label sheets are drawn at 4096.
         if (stem.IndexOf("decal", StringComparison.Ordinal) >= 0)
-        {
-            bool emission = stem.EndsWith("_emis", StringComparison.Ordinal);
-            if (CompressDecals)
-                return Make(Kind.Decal, 1024, TextureImporterFormat.BC7, true, false, 16);
-            return Make(Kind.Decal, 1024, emission ? TextureImporterFormat.RGB24 : TextureImporterFormat.RGBA32,
-                true, false, 0);
-        }
+            return Make(Kind.Decal, 4096, TextureImporterFormat.BC7, true, true, 16);
         if (stem.StartsWith("f117_paradeflag", StringComparison.Ordinal))
             return Make(Kind.ColorAlpha, 4096, TextureImporterFormat.BC7, true, true, 16);
         if (skin)
@@ -134,6 +127,10 @@ internal static class F117TextureImport
         importer.isReadable = false;
         importer.mipmapEnabled = rule.Mips;
         importer.streamingMipmaps = false;
+        // Decal materials cut out at alpha 0.1; without this the lettering thins and breaks up in
+        // the smaller mips.
+        importer.mipMapsPreserveCoverage = rule.Kind == Kind.Decal;
+        importer.alphaTestReferenceValue = 0.1f;
         // Every rule scales to a power of two, the Farewell Flag included (4032 x 2688 -> 4096 x 2048).
         // Measured in Unity 6000.3.28f1 with a probe import: with npotScale None and mips on,
         // the importer leaves a 4032 x 2688 texture uncompressed (RGBA32 for a BC7 or DXT5 override,
@@ -143,7 +140,9 @@ internal static class F117TextureImport
         importer.maxTextureSize = rule.MaxSize;
         importer.wrapMode = rule.Kind == Kind.Constant ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
         importer.filterMode = rule.Kind == Kind.Constant ? FilterMode.Point : FilterMode.Trilinear;
-        importer.anisoLevel = rule.Kind == Kind.Constant || rule.Kind == Kind.Occlusion ? 1 : 8;
+        // Lettering sits on panels seen at a slant from the seat; 16 keeps it sharp there.
+        importer.anisoLevel = rule.Kind == Kind.Constant || rule.Kind == Kind.Occlusion ? 1
+            : rule.Kind == Kind.Decal ? 16 : 8;
         importer.textureCompression = rule.BytesPerBlock16 == 0
             ? TextureImporterCompression.Uncompressed
             : TextureImporterCompression.CompressedHQ;

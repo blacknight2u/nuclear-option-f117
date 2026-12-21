@@ -35,7 +35,7 @@ public static class F117Builder
     private const string AircraftKey = "blacknight2u_F117A_Nighthawk";
     private const string AircraftName = F117Blueprinter.DisplayName;
     // The bundle's mod version; the plugin ships the same version.
-    private const string Version = "0.8.0";
+    private const string Version = "0.9.0";
     internal const float DefaultFuelRatio = 0.25f;
 
     // The stock engine-fire lamps on the damage diagram.
@@ -57,12 +57,16 @@ public static class F117Builder
         internal readonly string AssetName;
         internal readonly string DisplayName;
         internal readonly float FuelRatio;
+        // Extended mounts only: the normal bay mount this one carries more than.
+        internal readonly string Replaces;
 
-        internal WeaponLoadoutSpec(string assetName, string displayName, float fuelRatio = DefaultFuelRatio)
+        internal WeaponLoadoutSpec(string assetName, string displayName, float fuelRatio = DefaultFuelRatio,
+            string replaces = null)
         {
             AssetName = assetName;
             DisplayName = displayName;
             FuelRatio = fuelRatio;
+            Replaces = replaces;
         }
     }
 
@@ -89,27 +93,44 @@ public static class F117Builder
         new WeaponLoadoutSpec("nuclearBomb1_strategic_internal", "2× GPO-N (250 kt)")
     };
 
-    // The dense bay station's options (F117Jammer.DenseStationIndex): the stock Multirole1 bay packs
-    // that fit the F-117 bay twice, one pack per bay socket. Each is also a no-jammer preset, listed
-    // after the 19 jammer presets, so a faction that restricts the jamming pod still leaves the AI a
-    // valid preset. nuclearBomb1_internalx2 also fits but its release from these bays is unproven.
-    private static readonly WeaponLoadoutSpec[] DenseLoadouts =
+    // The options of "Left/Right Weapon Bay Extended" (F117Jammer sets 3 and 4), after Empty: one
+    // larger mount per weapon for one bay, used when the jammer is out. Each must carry more than
+    // the normal mount it replaces (Replaces; the build checks the ammo). Each is also a preset
+    // with this mount in both extended sets and nothing else, so a faction that restricts the pod
+    // still leaves the AI valid presets. The display name is the total for both bays.
+    private static readonly WeaponLoadoutSpec[] ExtendedBayLoadouts =
     {
-        new WeaponLoadoutSpec("bomb_500_internalx2", "4× GPO-500 (no jammer)"),
-        new WeaponLoadoutSpec("bomb_125_internalx6", "12× PAB-125 (no jammer)")
+        new WeaponLoadoutSpec("bomb_125_internalx6", "12× PAB-125", replaces: "bomb_125_internalx4"),
+        new WeaponLoadoutSpec("bomb_glide1_six_internal", "12× PAB-80LR", replaces: "bomb_glide1_quad_internal"),
+        new WeaponLoadoutSpec("F117_AGM48_x8_internal", "16× AGM-48", replaces: "AGM1_quad_internal"),
+        new WeaponLoadoutSpec("F117_PAB250_x4_internal", "8× PAB-250", replaces: "bomb_250_internalx2"),
+        new WeaponLoadoutSpec("bomb_500_internalx2", "4× GPO-500", replaces: "bomb_500_internal"),
+        new WeaponLoadoutSpec("ARM1_internalx2", "4× ARAD-116", replaces: "ARM1_single"),
+        new WeaponLoadoutSpec("F117_MMRS3_x4_internal", "8× MMR-S3", replaces: "AAM1_double_internal"),
+        new WeaponLoadoutSpec("F117_AAM29_x4_internal", "8× AAM-29 Scythe", replaces: "AAM2_double_internal"),
+        new WeaponLoadoutSpec("nuclearBomb1_internalx2", "4× GPO-N (1.5 kt)", replaces: "nuclearBomb1_internal"),
+        new WeaponLoadoutSpec("F117_PAB250LR_x4_internal", "8× PAB-250LR", replaces: "bomb_250_glide_internalx2"),
+        new WeaponLoadoutSpec("F117_GBM500LR_x2_internal", "4× GBM-500LR", replaces: "bomb_500_glide_internalx1"),
+        new WeaponLoadoutSpec("F117_CBO400_x2_internal", "4× CBO-400", replaces: "bomb_cluster1_single_internal"),
+        new WeaponLoadoutSpec("F117_ARAD45_x2_internal", "4× ARAD-45", replaces: "ARM2_single_internal"),
+        new WeaponLoadoutSpec("AShM2_internalx2_stack", "4× AGM-99", replaces: "AShM2_internal_single"),
+        new WeaponLoadoutSpec("nuclearBomb1_strategic_internalx2", "4× GPO-N (250 kt)",
+            replaces: "nuclearBomb1_strategic_internal")
     };
 
+    // Each bay: Empty and the 19 normal mounts.
     internal static int WeaponOptionCount => WeaponLoadouts.Length + 1;
+    // Each extended set: Empty and the 15 extended mounts.
+    internal static int ExtendedOptionCount => ExtendedBayLoadouts.Length + 1;
     // The 19 bay presets, each with the jammer pod preselected.
     internal static int WeaponLoadoutCount => WeaponLoadouts.Length;
     internal static IReadOnlyList<string> WeaponAssetNames =>
         WeaponLoadouts.Select(spec => spec.AssetName).ToArray();
-    internal static int DenseOptionCount => DenseLoadouts.Length + 1;
-    internal static int DenseLoadoutCount => DenseLoadouts.Length;
-    internal static IReadOnlyList<string> DenseAssetNames =>
-        DenseLoadouts.Select(spec => spec.AssetName).ToArray();
-    // Every shipped StandardLoadouts entry: the jammer presets first, then the no-jammer presets.
-    internal static int StandardLoadoutCount => WeaponLoadouts.Length + DenseLoadouts.Length;
+    internal static int ExtendedLoadoutCount => ExtendedBayLoadouts.Length;
+    internal static IReadOnlyList<string> ExtendedAssetNames =>
+        ExtendedBayLoadouts.Select(spec => spec.AssetName).ToArray();
+    // Every shipped StandardLoadouts entry: the 19 jammer presets first, then the extended presets.
+    internal static int StandardLoadoutCount => WeaponLoadouts.Length + ExtendedBayLoadouts.Length;
 
     public static void BuildFromCommandLine()
     {
@@ -146,12 +167,16 @@ public static class F117Builder
         // livery texture and the two skin materials, from the build-only pages in F117Skin.SourceRoot.
         F117Skin.BuildAssets();
 
+        // The F-117's own bay racks (F117CustomRacks) in the generated folder, before the extended
+        // sets' options refer to them.
+        F117CustomRacks.CreateAll();
         UnityEngine.Object[] bayWeapons = WeaponLoadouts
             .Select(spec => F117GameData035.WeaponMount(spec.AssetName))
             .ToArray();
-        UnityEngine.Object[] denseWeapons = DenseLoadouts
+        UnityEngine.Object[] extendedWeapons = ExtendedBayLoadouts
             .Select(spec => F117GameData035.WeaponMount(spec.AssetName))
             .ToArray();
+        CheckExtendedBayLoadouts();
         // The F-117's own jamming pod mount (F117_JammingPod) in the generated folder, before the
         // jammer station (assembly) and the loadouts (parameters) refer to it.
         F117Jammer.CreateMount();
@@ -164,7 +189,7 @@ public static class F117Builder
         F117AircraftAssembler.Result assembled = F117AircraftAssembler.Assemble(
             scaffold, model, MaterialsRoot, tacScreen);
         F117DamageAvatarGenerator.Generate(assembled.Instance);
-        F117GameData035.ConfigureWeaponOptions(assembled.Instance, bayWeapons, denseWeapons);
+        F117GameData035.ConfigureWeaponOptions(assembled.Instance, bayWeapons, extendedWeapons);
         F117GameData035.ConfigureAutopilot(assembled.Instance);
         string soundSet = F117GameData035.ConfigureEngineAudio(assembled.Instance);
         string hinges = F117Hinges.Apply(assembled.Instance);
@@ -175,7 +200,10 @@ public static class F117Builder
         // After everything that reads the imported submeshes by material name: one AircraftSkin
         // material in slot 0 of every airframe renderer, atlas meshes, per-page assets removed.
         string skinSummary = F117Skin.ApplyToAircraft(assembled.Instance);
+        Debug.Log(F117AircraftAssembler.AddGlassDepthTwins(assembled.Instance, MaterialsRoot));
         int removedPageAssets = F117Skin.RemovePageAssets(assembled.Instance, MaterialsRoot);
+        List<string> emptyDecals = F117AircraftAssembler.DropEmptyExteriorDecalSlots(assembled.Instance);
+        Debug.Log("F-117 dropped empty exterior decal slots: " + (emptyDecals.Count == 0 ? "none" : string.Join(", ", emptyDecals)));
         GameObject prefab = PrefabUtility.SaveAsPrefabAsset(assembled.Instance, PrefabPath);
         UnityEngine.Object.DestroyImmediate(assembled.Instance);
         if (prefab == null)
@@ -185,7 +213,7 @@ public static class F117Builder
         GameObject status = F117NativeUi.CreateStatusDisplay(EngineFireIndicators);
         GameObject hudExtras = F117NativeUi.CreateHudExtras();
         GameObject physicalHudExtras = F117NativeUi.CreatePhysicalHudExtras();
-        UnityEngine.Object parameters = CreateParameters(status, hudExtras, physicalHudExtras, bayWeapons, denseWeapons);
+        UnityEngine.Object parameters = CreateParameters(status, hudExtras, physicalHudExtras, bayWeapons, extendedWeapons);
         UnityEngine.Object definition = CreateDefinition(prefab, parameters, icon, assembled.VisualBounds);
         FinalizePrefab(definition);
         F117Blueprinter.CreateHangarOp(AircraftKey, Hangars);
@@ -263,7 +291,7 @@ public static class F117Builder
     }
 
     private static UnityEngine.Object CreateParameters(GameObject status, GameObject hudExtras,
-        GameObject physicalHudExtras, UnityEngine.Object[] bayWeapons, UnityEngine.Object[] denseWeapons)
+        GameObject physicalHudExtras, UnityEngine.Object[] bayWeapons, UnityEngine.Object[] extendedWeapons)
     {
         Type parametersType = FindType("AircraftParameters");
         ScriptableObject parameters = ScriptableObject.CreateInstance(parametersType);
@@ -286,7 +314,7 @@ public static class F117Builder
         Set(aoa, "ShakeFactor", 0.08f);
         Set(data, "aircraftGLimit", 6f);
         Set(data, "PIDReferenceAirspeed", 145f);
-        Set(data, "maxSpeed", 306f);
+        Set(data, "maxSpeed", 265f);
         Set(data, "takeoffSpeed", 78f);
         Set(data, "takeoffDistance", 950f);
         Set(data, "turningRadius", 1200f);
@@ -321,14 +349,15 @@ public static class F117Builder
             Set(standard, "FuelRatio", WeaponLoadouts[index].FuelRatio);
             ConfigureLoadout(Require(standard, "loadout"), bayWeapons[index]);
         }
-        // No-jammer presets after the 19: pod and both bays Empty, the dense station loaded.
-        for (int dense = 0; dense < DenseLoadouts.Length; dense++)
+        // The extended presets after the 19: both bays and the jammer Empty, the same extended mount
+        // in sets 3 and 4.
+        for (int extended = 0; extended < ExtendedBayLoadouts.Length; extended++)
         {
-            SerializedProperty standard = standards.GetArrayElementAtIndex(WeaponLoadouts.Length + dense);
+            SerializedProperty standard = standards.GetArrayElementAtIndex(WeaponLoadouts.Length + extended);
             Set(standard, "disabled", false);
-            SetString(standard, "Name", DenseLoadouts[dense].DisplayName);
-            Set(standard, "FuelRatio", DenseLoadouts[dense].FuelRatio);
-            F117GameData035.ConfigureDenseLoadout(Require(standard, "loadout"), denseWeapons[dense]);
+            SetString(standard, "Name", ExtendedBayLoadouts[extended].DisplayName);
+            Set(standard, "FuelRatio", ExtendedBayLoadouts[extended].FuelRatio);
+            F117GameData035.ConfigureExtendedLoadout(Require(standard, "loadout"), extendedWeapons[extended]);
         }
         data.ApplyModifiedPropertiesWithoutUndo();
         AssetDatabase.CreateAsset(parameters, ParametersPath);
@@ -381,6 +410,28 @@ public static class F117Builder
     private static void ConfigureLoadout(SerializedProperty loadout, UnityEngine.Object bayWeapon)
     {
         F117GameData035.ConfigureLoadout(loadout, bayWeapon);
+    }
+
+    // Every extended mount is listed once, is not a normal mount, replaces a different normal mount
+    // (one per weapon) and holds more rounds than it.
+    private static void CheckExtendedBayLoadouts()
+    {
+        foreach (WeaponLoadoutSpec spec in ExtendedBayLoadouts)
+        {
+            if (WeaponLoadouts.Any(normal => normal.AssetName == spec.AssetName) ||
+                ExtendedBayLoadouts.Count(other => other.AssetName == spec.AssetName) != 1)
+                throw new InvalidOperationException("Extended bay mount " + spec.AssetName + " is listed twice.");
+            if (string.IsNullOrEmpty(spec.Replaces) || !WeaponLoadouts.Any(normal => normal.AssetName == spec.Replaces))
+                throw new InvalidOperationException("Extended bay mount " + spec.AssetName + " does not name a normal bay mount it replaces.");
+            if (ExtendedBayLoadouts.Count(other => other.Replaces == spec.Replaces) != 1)
+                throw new InvalidOperationException("Two extended bay mounts replace " + spec.Replaces + ".");
+            // Stores in the prefab, as the game counts them (bomb_glide1_six_internal serializes ammo 3).
+            int extendedAmmo = F117CustomRacks.StoreCount(F117GameData035.WeaponMount(spec.AssetName));
+            int normalAmmo = F117CustomRacks.StoreCount(F117GameData035.WeaponMount(spec.Replaces));
+            if (extendedAmmo <= normalAmmo)
+                throw new InvalidOperationException("Extended bay mount " + spec.AssetName + " holds " + extendedAmmo +
+                    ", not more than " + spec.Replaces + " (" + normalAmmo + ").");
+        }
     }
     private static UnityEngine.Object CreateDefinition(GameObject prefab, UnityEngine.Object parameters, Sprite icon, Bounds bounds)
     {
@@ -442,7 +493,7 @@ public static class F117Builder
 
         SerializedProperty info = Require(data, "aircraftInfo");
         Set(info, "emptyWeight", F117AircraftAssembler.AirframeMass);
-        Set(info, "maxSpeed", 1100f);
+        Set(info, "maxSpeed", 1000f);
         Set(info, "stallSpeed", 285f);
         Set(info, "maneuverability", 5f);
         Set(info, "maxWeight", 23814f);
@@ -478,7 +529,8 @@ public static class F117Builder
                "bomb and missile loadouts is available for varied play. Closed internal stores remain radar-shielded; opening a " +
                "weapon bay or lowering the landing gear increases radar signature. An internal radar jamming pod comes preselected " +
                "on its own station: select it as a weapon, designate a tracked radar target, and hold fire to jam. " +
-               "Set the jammer and both bays to Empty to unlock the dense bay loads (4× GPO-500 or 12× PAB-125). " +
+               "Without the jammer the bays carry more: the Left and Right Weapon Bay Extended stations each load one bay " +
+               "with a larger load (such as 6× PAB-125 or 2× GPO-500) in place of the jammer and that bay's normal station. " +
                "On landing, the one-use drag chute deploys automatically once all three wheels are down and the aircraft " +
                "is aligned with its travel, and is released as the aircraft slows.";
     }

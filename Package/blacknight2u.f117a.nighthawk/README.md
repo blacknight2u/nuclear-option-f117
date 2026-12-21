@@ -1,25 +1,54 @@
 # F-117A Nighthawk
 
 Fly the F-117A Nighthawk into defended airspace with an exceptionally low radar
-signature and two independently configurable internal weapon bays. Choose a
-precision strike, an anti-radar payload, or a mixed loadout, then use passive
-sensors and the built-in laser designator to work your target.
+signature and two internal weapon bays. Choose a precision strike, an
+anti-radar payload or a mixed loadout, then use passive sensors and the
+built-in laser designator to work your target.
 
-Keeping the gear and bays closed gives the aircraft its smallest radar signature.
-Each bay door and the landing gear increase that signature as they open, making
-when you expose the aircraft part of the attack.
+## Requirements
 
-## Choose your payload
+- Nuclear Option 0.35.2
+- BepInEx 5
+- Blueprinter 2.2.1
+- Optional: [Aryx Weaponry Pack 1.1.1](https://github.com/Aryx3D/AryxWeaponryPack/releases/tag/1.1.1)
+  for 10 more presets
 
-The aircraft includes **21 base loadout presets**, with options for guided bombs,
-anti-radar missiles, anti-ship weapons, defensive missiles and nuclear strike.
-Configure each bay separately to suit the mission. The radar jammer has its own
-internal slot and is preselected; set it to Empty to fly without it. With the
-jammer and both bays set to Empty, the **Dense Bays** slot unlocks and packs more
-bombs into the bays.
+## Install
 
-Install the optional [Aryx Weaponry Pack 1.1.1](https://github.com/Aryx3D/AryxWeaponryPack/releases/tag/1.1.1)
-to add **10 more presets**:
+**With NOMM:** install and enable **F-117A Nighthawk**. Blueprinter is listed as
+its dependency. Restart the game.
+
+**By hand:** extract the download into
+`BepInEx/plugins/blacknight2u.f117a.nighthawk`, replacing every file from an
+earlier version. The plugin and the aircraft file must come from the same
+download. Restart the game.
+
+The F-117 is available at **rank 4** for **$120 million**.
+
+## Stealth
+
+Keep the gear and bays closed for the smallest radar signature. Each bay door
+and the landing gear make the aircraft easier to see as they open, so when you
+open them is part of the attack.
+
+## Loadouts
+
+There are **34 base loadout presets**: guided bombs, anti-radar missiles,
+anti-ship weapons, defensive missiles and nuclear strike. Each bay is set
+separately.
+
+The radar jammer has its own internal slot and is fitted by default. Set it to
+Empty and either bay can be swapped for **Left** or **Right Weapon Bay
+Extended**, which carries more of one weapon, such as 8× AGM-48, 6× PAB-125 or
+4× PAB-250. An extended bay replaces only its own side, so the other bay can
+still carry a different weapon. AI-flown F-117s keep the jammer and the normal
+bays.
+
+Weapons lower clear of the bays after the doors open.
+
+### With Aryx Weaponry Pack
+
+Aryx Weaponry Pack 1.1.1, installed separately, adds **10 more presets**:
 
 | Role | Full-aircraft payload |
 | --- | --- |
@@ -31,73 +60,45 @@ to add **10 more presets**:
 | Mixed strike | 1 PGM-400LR + 6 Pyre |
 | Defensive strike | 1 PGM-400LR + 3 Broadsword or 2 Gladius |
 
-Weapons lower clear of the internal bays after the doors open. For Jester,
-keep the built-in laser on the target until impact; it designates one target
-at a time. Aryx supplies the optional weapons and their original damage and
-guidance. The F-117 works with its base loadouts when that pack is absent.
+Weapons that need the extra room appear in the extended bays. For Jester, keep
+the built-in laser on the target until impact; it designates one target at a
+time. Blueprinter lists the pack as outdated on 0.35, but its F-117 presets
+work. The F-117 works without the pack.
 
 ## The aircraft
 
-- Twin non-afterburning engines and high-subsonic performance.
+- Twin non-afterburning engines with a high-subsonic top speed.
 - Passive electro-optical targeting, laser designation and radar warning.
-- Internal radar jammer (optional), 64 chaff and 32 infrared flares.
+- Optional internal radar jammer, 64 chaff and 32 infrared flares.
+- Cockpit screens with engine and weapon-bay pages, the targeting-camera
+  picture, a damage diagram and a THREATS list of the enemy air defences that
+  will see you first.
 - Animated landing gear, weapon bays, canopy and automatic drag chute.
-- Custom damage model and aircraft status display.
-- Three finishes: **Nighthawk Black**, **Farewell Flag / Matte Black**, and
+- Three finishes: **Nighthawk Black**, **Farewell Flag / Matte Black** and
   **Farewell Flag / Smoked Chrome**.
-
-Available at **rank 4** for **$120 million**.
 
 ## Flying and landing
 
-**Fuel starts at 25%.** Choose more for longer missions; total capacity is
-8,250 kg. A fuel selection already remembered by the hangar can override the
-default.
+**Fuel starts at 25%** of 8,250 kg. Choose more for longer missions. A fuel
+amount the hangar remembers from an earlier flight can override this.
 
-With stability assist enabled and the gear fully down, the aircraft has additional
-pitch and roll assistance for slower approaches. It is strongest below about
-155 knots and fades out by 214 knots. Existing angle-of-attack protection remains
-active. These are assist thresholds, not recommended touchdown speeds.
+With stability assist on and the gear down, the aircraft gets extra pitch and
+roll help on slow approaches: strongest below about 155 knots and gone by 214
+knots. Angle-of-attack protection stays on. These are assist limits, not
+touchdown speeds.
 
-**The drag chute deploys automatically on a settled, aligned landing roll.**
-It waits for main- and nose-wheel support and a speed between 20 and 215 knots,
-then jettisons at approximately 20 knots. It needs no separate button or HUD
-indicator. Wheel brakes remain available independently.
+**The drag chute deploys by itself** on a settled, straight landing roll, once
+the main and nose wheels are down and the speed is between 20 and 215 knots.
+It jettisons at about 20 knots. There is no chute button, and the wheel brakes
+work as normal.
 
-**One chute per aircraft.** Once used, it does not repack during rearming or a
-second takeoff. A fresh aircraft has a fresh chute.
+**One chute per aircraft.** Rearming does not repack it, so a second takeoff
+has no chute. A fresh aircraft has a fresh chute.
 
-## Install
+## Multiplayer
 
-Requires **Nuclear Option 0.35.2**, **BepInEx 5**, and **Blueprinter 2.2.1**.
-Install and enable **F-117A Nighthawk** through NOMM; Blueprinter is listed as its
-dependency. Restart the game after updating. Aryx Weaponry Pack is optional and
-must be installed separately.
-
-The plugin and the aircraft file in one download belong together. When installing
-by hand, replace both; do not mix them with files from an earlier version.
-
-For multiplayer, the host and clients need matching aircraft and optional
-weapon-pack versions. This update has not been validated in a multiplayer session.
-
-## Tested status
-
-Version 0.8.0 rebuilds the aircraft file for Nuclear Option 0.35.
-
-Checked on Nuclear Option 0.35.2 in automated single-player test runs. The
-aircraft loads, all 21 base presets spawn with the expected weight and balance,
-and takeoff and flight match version 0.7.0. Both bays open and release their
-weapons, including the Dense Bays loads. The jammer slot can be set to Empty,
-and the drag chute deploys and jettisons as described above. The Aryx presets
-mount and release. The cockpit displays, HUD and damage diagram were checked in
-captured images.
-
-Not yet verified: multiplayer, and the live targeting-camera picture and boot
-screen, which the automated runs cannot show.
-
-Aryx Weaponry Pack 1.1.1 predates 0.35. Its F-117 presets mounted and fired in
-earlier checks, but Blueprinter reports the pack as outdated and the pack logs an
-error of its own when a laser designator is removed.
+The host and every player need the same F-117 version and, if used, the same
+Aryx Weaponry Pack version.
 
 ## Model credit
 

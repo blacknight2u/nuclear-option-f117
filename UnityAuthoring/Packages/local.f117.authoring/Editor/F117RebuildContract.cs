@@ -33,8 +33,8 @@ internal static class F117RebuildContract
 
     // The two internal bays are stations 0 and 1 of the cockpit station diagram
     // (Hardpoint.HardpointIndex; read only by WeaponManager.RegisterWeapon and PylonIndicator);
-    // the jammer station stays off it; the dense bay station's left and right hardpoints use the
-    // bays' slots 0 and 1 (RegisterWeapon appends to a list per slot; the two never load together).
+    // the jammer station stays off it; each extended set uses its bay's slot (RegisterWeapon appends
+    // to a list per slot; a bay and its extended set never load together).
     private static IEnumerable<string> WeaponStationProblems(GameObject prefab)
     {
         Component manager = F117AuthoringUtil.FindComponent(prefab, "WeaponManager");
@@ -49,12 +49,12 @@ internal static class F117RebuildContract
         // Per set, one expected HardpointIndex per hardpoint.
         int[][] expected =
         {
-            new[] { left }, new[] { right }, new[] { F117Jammer.HardpointIndex }, new[] { left, right }
+            new[] { left }, new[] { right }, new[] { F117Jammer.HardpointIndex }, new[] { left }, new[] { right }
         };
         if (sets == null || sets.arraySize != expected.Length || F117Jammer.HardpointSetCount != expected.Length ||
-            F117Jammer.DenseStationIndex != 3)
+            F117Jammer.StationIndex != 2 || F117Jammer.LeftExtendedIndex != 3 || F117Jammer.RightExtendedIndex != 4)
         {
-            yield return "expected " + expected.Length + " hardpoint sets (two bays, the jammer, the dense bays)";
+            yield return "expected " + expected.Length + " hardpoint sets (two bays, the jammer, the two extended bays)";
             yield break;
         }
         for (int set = 0; set < expected.Length; set++)
@@ -88,6 +88,8 @@ internal static class F117RebuildContract
         if (screen == null || bound != screen)
             yield return "Cockpit.tacScreenUIPrefab is not " + F117NativeUi.TacScreenPath;
         foreach (string problem in F117NativeUi.ScreenLayoutProblems(screen))
+            yield return problem;
+        foreach (string problem in F117NativeUi.CockpitScreenMaterialProblems(prefab))
             yield return problem;
     }
 

@@ -208,6 +208,10 @@ internal static class F117AircraftAssembler
     private const string RadarChaffMaterialPath = F117Blueprinter.GeneratedRoot + "/Materials/F117_RadarChaff.mat";
     private const string RadarChaffTexturePath = F117Blueprinter.GeneratedRoot + "/Materials/F117_RadarChaff_Glint.asset";
     internal const float CockpitCameraRearwardOffset = 0.52f;
+    // Eye raised 3 cm above the authored 1.39 m so the HUD's lower rows (FLARE count, -10 ladder
+    // bars in level flight) sit over the windshield, not the panel. Glass now ends about 10.4 degrees
+    // below the boresight (was 7.0); head room to the canopy frame is 0.33 m.
+    internal const float CockpitEyeRaise = 0.03f;
     internal const float JammerBusCapacityKj = 60f;
     internal const float JammerNominalPower = 13f;
     internal const float JammerChargePerEngineRpm = 0.0002f;
@@ -348,7 +352,7 @@ internal static class F117AircraftAssembler
             tireAudioProfile);
         ConfigureRuntimeSystems(instance, visual, aircraft, centralPart);
         ConfigureCrewAndSensors(instance, visual, aircraft, centralPart, tacScreenPrefab, cockpitScreenRenderer);
-        ConfigureCanopy(instance, visual, aircraft, centralPart);
+        ConfigureCanopy(instance, visual, aircraft, centralPart, materialsRoot);
         ConfigureWeapons(instance, visual, weaponManager, centralPart);
         ConfigureRendererLists(instance, aircraft);
         PruneScaffold(instance, visual);
@@ -509,7 +513,9 @@ internal static class F117AircraftAssembler
         electrical.name = "F117_Electrical";
         sensorLocator.name = "F117_SensorLocator";
         canopy.name = "Canopy";
-        if (canopy.parent != null && canopy.parent != avionics && canopy.parent != root.transform)
+        // ConfigureCanopy hangs the Canopy on the production hinge F117_Canopy; never rename that.
+        if (canopy.parent != null && canopy.parent != avionics && canopy.parent != root.transform &&
+            !IsProduction(canopy.parent))
             canopy.parent.name = "F117_CanopySystems";
     }
 
@@ -2292,6 +2298,9 @@ internal static class F117AircraftAssembler
         if (emission != null)
         {
             target.SetTexture("_EmissionMap", emission);
+            // Emission 1 for every map, panel lettering included. At 2 the green label plates
+            // (lit green field, letters only slightly brighter) clip to flat green and the white
+            // letters bloom, so both lose contrast.
             target.SetColor("_EmissionColor", Color.white);
             EnableLocalKeyword(target, "_EMISSION");
             target.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
@@ -2376,6 +2385,63 @@ internal static class F117AircraftAssembler
         return materialName;
     }
 
+    // An exterior decal slot whose faces only cover transparent atlas texels draws nothing in
+    // color but still hides the skin behind it in game (the dark box on the nose-gear door).
+    // Drops such a slot when it is the renderer's last one; Unity then skips that submesh.
+    // Call after F117Skin.ApplyToAircraft. Returns the renderer names it changed.
+    internal static List<string> DropEmptyExteriorDecalSlots(GameObject root)
+    {
+        var dropped = new List<string>();
+        var atlas = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+        atlas.LoadImage(File.ReadAllBytes(TexturesRoot + "f117_ext_decals.png"));
+        try
+        {
+            foreach (MeshRenderer renderer in root.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                Material[] slots = renderer.sharedMaterials;
+                int last = slots.Length - 1;
+                for (int slot = 0; slot < slots.Length; slot++)
+                {
+                    if (slots[slot] == null || !slots[slot].name.EndsWith("F117A_external_decals_new", StringComparison.OrdinalIgnoreCase) ||
+                        filter == null || filter.sharedMesh == null || slot >= filter.sharedMesh.subMeshCount ||
+                        !DecalFacesAllTransparent(filter.sharedMesh, slot, atlas))
+                        continue;
+                    if (slot != last)
+                        throw new InvalidOperationException(renderer.name + " has an empty exterior decal slot that is not its last slot.");
+                    renderer.sharedMaterials = slots.Take(last).ToArray();
+                    dropped.Add(renderer.name);
+                }
+            }
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(atlas);
+        }
+        return dropped;
+    }
+
+    // True when no texel with alpha >= 0.1 lies in the UV box of any face of the submesh.
+    internal static bool DecalFacesAllTransparent(Mesh mesh, int subMesh, Texture2D atlas)
+    {
+        var uv = new List<Vector2>();
+        mesh.GetUVs(0, uv);
+        int[] triangles = mesh.GetTriangles(subMesh);
+        for (int index = 0; index + 2 < triangles.Length; index += 3)
+        {
+            Vector2 a = uv[triangles[index]], b = uv[triangles[index + 1]], c = uv[triangles[index + 2]];
+            int x0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(a.x, b.x, c.x) * atlas.width), 0, atlas.width - 1);
+            int x1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(a.x, b.x, c.x) * atlas.width), 0, atlas.width - 1);
+            int y0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(a.y, b.y, c.y) * atlas.height), 0, atlas.height - 1);
+            int y1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(a.y, b.y, c.y) * atlas.height), 0, atlas.height - 1);
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                    if (atlas.GetPixel(x, y).a >= 0.1f)
+                        return false;
+        }
+        return true;
+    }
+
     private static Texture2D LoadTexture(string stem)
     {
         return AssetDatabase.LoadAssetAtPath<Texture2D>(TexturesRoot + stem + ".png");
@@ -2427,12 +2493,10 @@ internal static class F117AircraftAssembler
 
         if (exteriorDecal)
         {
-            // These are opaque painted insignia and stencil cards with a transparent
-            // atlas background. A blended, non-depth-writing pass is sorted only at
-            // renderer granularity; after the airframe was divided into real damage
-            // renderers it fought the supporting wing/fuselage depth and exposed the
-            // cards as clipped, reflective rectangles. Keep the authored RGBA atlas,
-            // but render its visible texels as matte alpha-tested paint.
+            // Painted insignia on cards that sit on the skin. Drawn as opaque alpha-test
+            // with depth write, the game's renderer streaks the lettering in game 0.35.
+            // Blend them after the skin instead, without depth write or shadows, and keep
+            // the alpha clip so empty atlas texels never draw.
             target.SetColor("_BaseColor", Color.white);
             target.SetColor("_Color", Color.white);
             if (target.HasProperty("_MetallicGlossMap"))
@@ -2441,24 +2505,32 @@ internal static class F117AircraftAssembler
             target.SetFloat("_Smoothness", 0.25f);
             if (target.HasProperty("_EnvironmentReflections"))
                 target.SetFloat("_EnvironmentReflections", 0f);
-            target.SetFloat("_Surface", 0f);
+            target.SetFloat("_Surface", 1f);
             target.SetFloat("_Blend", 0f);
+            // URP turns "preserve specular" alpha blending into premultiplied blending.
+            if (target.HasProperty("_BlendModePreserveSpecular"))
+                target.SetFloat("_BlendModePreserveSpecular", 0f);
             target.SetFloat("_AlphaClip", 1f);
             target.SetFloat("_Cutoff", 0.1f);
-            target.SetFloat("_SrcBlend", (float)BlendMode.One);
-            target.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            if (target.HasProperty("_AlphaToMask"))
+                target.SetFloat("_AlphaToMask", 0f);
+            target.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            target.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
             if (target.HasProperty("_SrcBlendAlpha"))
                 target.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
             if (target.HasProperty("_DstBlendAlpha"))
-                target.SetFloat("_DstBlendAlpha", (float)BlendMode.Zero);
-            target.SetFloat("_ZWrite", 1f);
-            target.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                target.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+            target.SetFloat("_ZWrite", 0f);
+            if (target.HasProperty("_CastShadows"))
+                target.SetFloat("_CastShadows", 0f);
+            target.SetShaderPassEnabled("ShadowCaster", false);
             target.DisableKeyword("_ALPHAPREMULTIPLY_ON");
             target.DisableKeyword("_ALPHAMODULATE_ON");
             target.DisableKeyword("_METALLICSPECGLOSSMAP");
+            EnableLocalKeyword(target, "_SURFACE_TYPE_TRANSPARENT");
             EnableLocalKeyword(target, "_ALPHATEST_ON");
-            target.SetOverrideTag("RenderType", "TransparentCutout");
-            target.renderQueue = (int)RenderQueue.AlphaTest;
+            target.SetOverrideTag("RenderType", "Transparent");
+            target.renderQueue = (int)RenderQueue.Transparent;
         }
         else if (glass || decal)
         {
@@ -2512,6 +2584,27 @@ internal static class F117AircraftAssembler
             target.SetOverrideTag("RenderType", "Transparent");
             EnableLocalKeyword(target, "_SURFACE_TYPE_TRANSPARENT");
             target.renderQueue = (int)RenderQueue.Transparent;
+            if (decal)
+            {
+                // Cockpit placards: straight alpha, so emission and specular add no light where
+                // the sheet is empty (URP turns "preserve specular" into premultiplied), and a
+                // matte finish without sky reflections.
+                if (target.HasProperty("_BlendModePreserveSpecular"))
+                    target.SetFloat("_BlendModePreserveSpecular", 0f);
+                if (target.HasProperty("_SrcBlendAlpha"))
+                    target.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+                if (target.HasProperty("_DstBlendAlpha"))
+                    target.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+                target.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                target.DisableKeyword("_ALPHAMODULATE_ON");
+                target.SetFloat("_Smoothness", 0.15f);
+                if (target.HasProperty("_EnvironmentReflections"))
+                    target.SetFloat("_EnvironmentReflections", 0f);
+                if (target.HasProperty("_SpecularHighlights"))
+                    target.SetFloat("_SpecularHighlights", 0f);
+                EnableLocalKeyword(target, "_ENVIRONMENTREFLECTIONS_OFF");
+                EnableLocalKeyword(target, "_SPECULARHIGHLIGHTS_OFF");
+            }
         }
         else if (cutout)
         {
@@ -2889,7 +2982,7 @@ internal static class F117AircraftAssembler
         // (also unguarded) is called only by EscapeCapsule, which the F-117 does not have.
         AppendDamageRenderers(central, new[]
         {
-            BaseRenderer("F117_Canopy_Mesh"),
+            BaseRenderer(CanopyFrameName),
             BaseRenderer("F117_ChuteDoor_Left_Mesh"),
             BaseRenderer("F117_ChuteDoor_Right_Mesh")
         });
@@ -3474,7 +3567,7 @@ internal static class F117AircraftAssembler
             Size(data, "vectoringTransforms", 0);
             Set(data, "minRPM", 900f);
             Set(data, "maxRPM", 2900f);
-            Set(data, "maxSpeed", 315f);
+            Set(data, "maxSpeed", 255f);
             Set(data, "spoolRate", 1150f);
             Set(data, "startupRate", 180f);
             Set(data, "fuelConsumptionMin", 0.12f);
@@ -4000,8 +4093,9 @@ internal static class F117AircraftAssembler
         Transform authoredCamera = Locator(visual, "LOC_CockpitCamera");
         Transform cameraPoint = Child(root.transform, "F117_CockpitViewPoint", Vector3.zero).transform;
         // The model locator sits 0.52 m ahead of the seat origin, against the glare
-        // shield. Retain its authored eye height and move it back onto the seat line.
-        cameraPoint.position = authoredCamera.position - root.transform.forward * CockpitCameraRearwardOffset;
+        // shield. Move it back onto the seat line and raise it by CockpitEyeRaise.
+        cameraPoint.position = authoredCamera.position - root.transform.forward * CockpitCameraRearwardOffset +
+            root.transform.up * CockpitEyeRaise;
         cameraPoint.rotation = root.transform.rotation;
 
         Component radar = FindComponent(root, "Radar");
@@ -4152,7 +4246,8 @@ internal static class F117AircraftAssembler
         data.ApplyModifiedPropertiesWithoutUndo();
     }
 
-    private static void ConfigureCanopy(GameObject root, GameObject visual, Component aircraft, Component attachedPart)
+    private static void ConfigureCanopy(GameObject root, GameObject visual, Component aircraft, Component attachedPart,
+        string materialsRoot)
     {
         Component[] canopies = FindComponents(root, "Canopy");
         Component canopy = canopies.FirstOrDefault();
@@ -4166,23 +4261,39 @@ internal static class F117AircraftAssembler
         // closed); F117Hinges.Apply makes it canopyHinges[0] with hingeAngle -40 from hinges.json.
         // Canopy.cs:145-147/198 detaches ejectionTransform, gives it a Rigidbody and pushes it along
         // its OWN forward and up from its own origin, so the ejection frame is not the node (whose
-        // up/forward are the model's) but a child frame at the hinge, a half turn about aircraft
-        // up: up = aircraft up, forward = aircraft aft, so ejectionForce (0, 5500, 900)
-        // throws the canopy up and aft. The canopy meshes move under that frame (world pose kept).
-        Transform ejectionFrame = Child(canopyVisual, "F117_Canopy_EjectionFrame", Vector3.zero).transform;
-        ejectionFrame.SetPositionAndRotation(canopyVisual.position,
-            visual.transform.rotation * Quaternion.AngleAxis(180f, Vector3.up));
+        // up/forward are the model's) but a child frame, a half turn about aircraft up:
+        // up = aircraft up, forward = aircraft aft, so ejectionForce (0, 8000, 1100) throws the
+        // canopy up and aft. The frame sits at the middle of the canopy mesh, like the FS-12's
+        // canopyFrame, so the push, the centre of mass and the collider all meet there and the
+        // canopy leaves without a flip. The meshes move under that frame (world pose kept).
+        Renderer[] canopyRenderers = canopyVisual.GetComponentsInChildren<Renderer>(true);
+        Bounds canopyBounds = CalculateRendererGeometryBounds(canopyVisual, canopyRenderers);
+        Transform ejectionFrame = Child(canopyVisual, "F117_Canopy_EjectionFrame", canopyBounds.center).transform;
+        ejectionFrame.rotation = visual.transform.rotation * Quaternion.AngleAxis(180f, Vector3.up);
         foreach (Transform child in canopyVisual.Cast<Transform>().Where(child => child != ejectionFrame).ToArray())
             child.SetParent(ejectionFrame, true);
+        // Canopy.EjectionSequence (Canopy.cs:132/151) moves the thrown body to the Canopy component's
+        // own position. Stock keeps that component on the thrown frame; ours was on the FS-12
+        // canopy node, metres away, so the canopy jumped there on ejection. A fresh component on a
+        // node under the hinge at the frame origin matches it at any open amount and stays on the
+        // aircraft when the frame is thrown (and destroyed 10 s later). Only Aircraft.canopies
+        // points at a Canopy (set below); the old FS-12 node is then pruned as empty scaffold.
+        GameObject canopyNode = Child(canopyVisual, "Canopy", canopyBounds.center);
+        Component freshCanopy = canopyNode.AddComponent(canopy.GetType());
+        UnityEngine.Object.DestroyImmediate(canopy, true);
+        canopy = freshCanopy;
+        // Unity puts the centre of mass of a body added at run time at its collider's centre.
+        Bounds frameBounds = CalculateRendererGeometryBounds(ejectionFrame, canopyRenderers);
         BoxCollider ejectionCollider = ejectionFrame.gameObject.AddComponent<BoxCollider>();
-        ejectionCollider.size = new Vector3(1.4f, 0.35f, 2.2f);
+        ejectionCollider.center = frameBounds.center;
+        ejectionCollider.size = frameBounds.size;
         ejectionCollider.enabled = false;
         SerializedObject canopyData = new SerializedObject(canopy);
         Set(canopyData, "ejectionTransform", ejectionFrame);
         Set(canopyData, "attachedPart", attachedPart);
         Set(canopyData, "mass", 90f);
         Set(canopyData, "ejectionCollider", ejectionCollider);
-        Set(canopyData, "ejectionForce", new Vector3(0f, 5500f, 900f));
+        Set(canopyData, "ejectionForce", new Vector3(0f, 8000f, 1100f));
         Set(canopyData, "forcePosition", Vector3.zero);
         SerializedProperty hinges = Require(canopyData, "canopyHinges");
         hinges.arraySize = 1;
@@ -4195,7 +4306,9 @@ internal static class F117AircraftAssembler
         Set(canopyData, "ejectSound", null);
         Set(canopyData, "glassDamageThreshold", 80f);
         Set(canopyData, "glassDamageLimit", 10f);
-        SetObjectArray(canopyData, "glassRenderers", canopyVisual.GetComponentsInChildren<Renderer>(true));
+        // Split after the collider so its bounds stay those of the whole canopy.
+        Renderer[] glass = SplitCanopyRenderer(canopyVisual, materialsRoot);
+        SetObjectArray(canopyData, "glassRenderers", glass);
         canopyData.ApplyModifiedPropertiesWithoutUndo();
 
         SerializedObject aircraftData = new SerializedObject(aircraft);
@@ -4220,27 +4333,27 @@ internal static class F117AircraftAssembler
         // WeaponManager.RegisterWeapon (fills HardpointsIndexes when >= 0) and PylonIndicator
         // (the cockpit-screen station diagram, pylonElementSets[index]); no AI, loadout or network
         // code reads it. -1 keeps a bay off the diagram.
-        // Each bay precludes the dense bay station (set 3) and is precluded by it: the game greys
-        // the other side in the hangar and editor and the server empties a conflicting station.
-        ConfigureWeaponSet(sets.GetArrayElementAtIndex(0), "Left Weapon Bay",
-            F117Builder.WeaponOptionCount, leftSocket, centralPart, F117Jammer.PrecludedByDenseStation, LeftBayHardpointIndex, leftDoor);
-        ConfigureWeaponSet(sets.GetArrayElementAtIndex(1), "Right Weapon Bay",
-            F117Builder.WeaponOptionCount, rightSocket, centralPart, F117Jammer.PrecludedByDenseStation, RightBayHardpointIndex, rightDoor);
+        // Preclusions are F117Jammer.Preclusions, listed both ways: the game greys the blocked side
+        // in the hangar and editor and the server empties a conflicting station.
+        ConfigureWeaponSet(sets.GetArrayElementAtIndex(0), F117Jammer.BayNames[0], F117Builder.WeaponOptionCount,
+            leftSocket, centralPart, F117Jammer.Preclusions[0], LeftBayHardpointIndex, leftDoor);
+        ConfigureWeaponSet(sets.GetArrayElementAtIndex(1), F117Jammer.BayNames[1], F117Builder.WeaponOptionCount,
+            rightSocket, centralPart, F117Jammer.Preclusions[1], RightBayHardpointIndex, rightDoor);
 
-        // Set 3, the dense bays: one hardpoint on each bay's own socket and door, in the bays'
-        // station-diagram slots, written after the jammer index so sets 0-2 keep their meaning.
-        // Options are filled by F117GameData035.ConfigureWeaponOptions; F117Hinges.Apply copies each
-        // bay's finished door list (rod and actuator nodes included) onto these hardpoints.
-        SerializedProperty denseSet = sets.GetArrayElementAtIndex(F117Jammer.DenseStationIndex);
-        ConfigureWeaponSet(denseSet, F117Jammer.DenseStationName, F117Builder.DenseOptionCount, leftSocket, centralPart,
-            F117Jammer.DenseStationPrecludes, LeftBayHardpointIndex, leftDoor);
-        SerializedProperty denseHardpoints = Require(denseSet, "hardpoints");
-        denseHardpoints.arraySize = 2;
-        // The second element starts as a copy of the first: every field is written again.
-        ConfigureHardpoint(denseHardpoints.GetArrayElementAtIndex(1), rightSocket, centralPart, rightDoor);
-        Set(denseHardpoints.GetArrayElementAtIndex(1), "HardpointIndex", RightBayHardpointIndex);
+        // Sets 3 and 4, the extended bays: each on its bay's own socket, door and station-diagram
+        // slot, written after the jammer index so sets 0-2 keep their meaning. Options are filled by
+        // F117GameData035.ConfigureWeaponOptions; F117Hinges.Apply copies each bay's finished door
+        // list (rod and actuator nodes included) onto these hardpoints.
+        ConfigureWeaponSet(sets.GetArrayElementAtIndex(F117Jammer.LeftExtendedIndex), F117Jammer.ExtendedNames[0],
+            F117Builder.ExtendedOptionCount, leftSocket, centralPart, F117Jammer.Preclusions[F117Jammer.LeftExtendedIndex],
+            LeftBayHardpointIndex, leftDoor);
+        ConfigureWeaponSet(sets.GetArrayElementAtIndex(F117Jammer.RightExtendedIndex), F117Jammer.ExtendedNames[1],
+            F117Builder.ExtendedOptionCount, rightSocket, centralPart, F117Jammer.Preclusions[F117Jammer.RightExtendedIndex],
+            RightBayHardpointIndex, rightDoor);
+        // ConfigureHardpoint leaves editorCameraPoint as the scaffold had it; use the bay's.
         for (int bay = 0; bay < 2; bay++)
-            Set(denseHardpoints.GetArrayElementAtIndex(bay), "editorCameraPoint",
+            Set(Require(sets.GetArrayElementAtIndex(F117Jammer.ExtendedIndex(bay)), "hardpoints").GetArrayElementAtIndex(0),
+                "editorCameraPoint",
                 Require(Require(sets.GetArrayElementAtIndex(bay), "hardpoints").GetArrayElementAtIndex(0), "editorCameraPoint")
                     .objectReferenceValue);
 
@@ -4345,9 +4458,308 @@ internal static class F117AircraftAssembler
         if (chuteGroup != null)
             chuteGroup.gameObject.SetActive(false);
 
+        Renderer interiorGlass = RequireUniqueNamedComponent<Renderer>(visual, CanopyGlassInteriorName);
+        Renderer exteriorGlass = RequireUniqueNamedComponent<Renderer>(visual, CanopyGlassExteriorName);
         SerializedObject data = new SerializedObject(aircraft);
-        SetObjectArray(data, "cockpitRenderers", cockpit.Cast<UnityEngine.Object>().ToArray());
-        SetObjectArray(data, "exteriorRenderers", Array.Empty<UnityEngine.Object>());
+        SetObjectArray(data, "cockpitRenderers", cockpit.Append(interiorGlass).Cast<UnityEngine.Object>().ToArray());
+        SetObjectArray(data, "exteriorRenderers", new UnityEngine.Object[] { exteriorGlass });
         data.ApplyModifiedPropertiesWithoutUndo();
+    }
+
+    // Cockpit view: the main camera clips at 0.2 m and leaves out layer 3; an overlay camera
+    // (near 0.01 m, depth cleared) draws layers 3 and 14. The interior glass is on 3, so it is never
+    // clipped when the head leans; frame and cockpit stay on 0 (see AddGlassDepthTwins).
+    internal const string CanopyFrameName = "F117_Canopy_Frame";
+    internal const string CanopyGlassExteriorName = "F117_Canopy_Glass_Exterior";
+    internal const string CanopyGlassInteriorName = "F117_Canopy_Glass_Interior";
+    internal const int CockpitLayer = 3;
+    internal const int CockpitAndExternalLayer = 14;
+
+    // One canopy renderer becomes frame, exterior glass and interior glass (same materials).
+    private static Renderer[] SplitCanopyRenderer(Transform canopyVisual, string materialsRoot)
+    {
+        MeshRenderer source = canopyVisual.GetComponentsInChildren<MeshRenderer>(true)
+            .Single(renderer => renderer.name == "F117_Canopy_Mesh");
+        MeshFilter sourceFilter = source.GetComponent<MeshFilter>();
+        Mesh mesh = sourceFilter.sharedMesh;
+        Material[] materials = source.sharedMaterials;
+        int[] glassSlots = Enumerable.Range(0, materials.Length).Where(slot => materials[slot] != null &&
+            materials[slot].name.IndexOf("ext_glass", StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+        int[] frameSlots = Enumerable.Range(0, materials.Length).Except(glassSlots).ToArray();
+        if (mesh == null || mesh.subMeshCount != materials.Length || glassSlots.Length != 2 || frameSlots.Length != 1)
+            throw new InvalidOperationException("The canopy is not one frame and two glass submeshes.");
+        if (source.GetComponents<Component>().Any(component => component is Collider || component is Rigidbody || component is Joint))
+            throw new InvalidOperationException("The canopy mesh shares its object with physics.");
+
+        Mesh frameMesh = SubmeshCopy(mesh, frameSlots, "F117_Canopy_Frame_Mesh");
+        Mesh glassMesh = SubmeshCopy(mesh, glassSlots, "F117_Canopy_Glass_Mesh");
+        AssetDatabase.CreateAsset(frameMesh, materialsRoot + "/F117_Canopy_Frame_Mesh.asset");
+        AssetDatabase.CreateAsset(glassMesh, materialsRoot + "/F117_Canopy_Glass_Mesh.asset");
+        Material[] glassMaterials = glassSlots.Select(slot => materials[slot]).ToArray();
+
+        MeshRenderer Glass(string name, int layer)
+        {
+            GameObject glassObject = new GameObject(name) { layer = layer };
+            glassObject.transform.SetParent(source.transform.parent, false);
+            glassObject.transform.localPosition = source.transform.localPosition;
+            glassObject.transform.localRotation = source.transform.localRotation;
+            glassObject.transform.localScale = source.transform.localScale;
+            glassObject.AddComponent<MeshFilter>().sharedMesh = glassMesh;
+            MeshRenderer renderer = glassObject.AddComponent<MeshRenderer>();
+            EditorUtility.CopySerialized(source, renderer);
+            renderer.sharedMaterials = glassMaterials;
+            renderer.enabled = true;
+            return renderer;
+        }
+
+        MeshRenderer exterior = Glass(CanopyGlassExteriorName, source.gameObject.layer);
+        MeshRenderer interior = Glass(CanopyGlassInteriorName, CockpitLayer);
+        interior.shadowCastingMode = ShadowCastingMode.Off;
+
+        sourceFilter.sharedMesh = frameMesh;
+        source.sharedMaterials = frameSlots.Select(slot => materials[slot]).ToArray();
+        source.gameObject.name = CanopyFrameName;
+        source.gameObject.layer = 0;
+        return new Renderer[] { exterior, interior };
+    }
+
+    // Same vertex buffer, only the listed submeshes, in order.
+    private static Mesh SubmeshCopy(Mesh source, int[] slots, string name)
+    {
+        Mesh mesh = UnityEngine.Object.Instantiate(source);
+        mesh.name = name;
+        int[][] triangles = slots.Select(slot => source.GetTriangles(slot)).ToArray();
+        mesh.subMeshCount = slots.Length;
+        for (int index = 0; index < slots.Length; index++)
+            mesh.SetTriangles(triangles[index], index, false);
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    internal static bool IsPhysicsObject(GameObject gameObject) =>
+        gameObject.GetComponents<Component>().Any(component =>
+            component is Collider || component is Rigidbody || component is Joint ||
+            component is CharacterController);
+
+    // Solid cockpit parts stay on layer 0, so the main camera draws them with its SSAO and hull
+    // shading. The overlay camera (layers 3 + 14, depth cleared) draws the interior glass on top;
+    // a depth-only child on layer 3 of each part hides the glass that lies behind it.
+    internal static readonly string[] GlassDepthSourceNames =
+    {
+        CanopyFrameName, "F117_Cockpit_Mesh", "F117_Tacscreen",
+        F117StockSystems.MissileLampName, F117StockSystems.TerrainLampName
+    };
+    internal const string GlassDepthSuffix = "_GlassDepth";
+    internal const string GlassDepthMaterialName = "F117_Canopy_GlassDepth";
+    internal const string GlassDepthTemplateMaterialName = "ext_glass_clear_B";
+    internal const int GlassDepthRenderQueue = (int)RenderQueue.Transparent - 10;
+
+    // Call after F117Skin.ApplyToAircraft, once every source renderer has its final materials.
+    internal static string AddGlassDepthTwins(GameObject root, string materialsRoot)
+    {
+        string[] physicsOnCockpitLayer = root.GetComponentsInChildren<Transform>(true)
+            .Where(t => t.gameObject.layer == CockpitLayer && IsPhysicsObject(t.gameObject))
+            .Select(t => t.name).ToArray();
+        if (physicsOnCockpitLayer.Length != 0)
+            throw new InvalidOperationException("Physics objects on the cockpit-only layer 3: " + string.Join(", ", physicsOnCockpitLayer));
+
+        Renderer exteriorGlass = RequireUniqueNamedComponent<Renderer>(root, CanopyGlassExteriorName);
+        Material[] templates = exteriorGlass.sharedMaterials
+            .Where(material => material != null &&
+                material.name.EndsWith(GlassDepthTemplateMaterialName, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (templates.Length != 1)
+            throw new InvalidOperationException("The exterior canopy glass has no single " + GlassDepthTemplateMaterialName +
+                " material (" + string.Join(", ", exteriorGlass.sharedMaterials.Select(m => m == null ? "null" : m.name)) + ").");
+        Material depthMaterial = CreateGlassDepthMaterial(templates[0], materialsRoot);
+
+        Component aircraft = root.GetComponent(FindRuntimeType("Aircraft"))
+            ?? throw new InvalidOperationException("The F-117 root has no Aircraft.");
+        var twins = new List<UnityEngine.Object>();
+        var summary = new List<string>();
+        foreach (string name in GlassDepthSourceNames)
+        {
+            Renderer source = RequireUniqueNamedComponent<Renderer>(root, name);
+            if (source.gameObject.layer != 0)
+                throw new InvalidOperationException(name + " is on layer " + source.gameObject.layer + "; the main camera draws it only on layer 0.");
+            twins.Add(AddGlassDepthTwin(source, depthMaterial, materialsRoot, out string excluded));
+            summary.Add(name + (excluded.Length == 0 ? string.Empty : " without " + excluded));
+        }
+
+        SerializedObject data = new SerializedObject(aircraft);
+        SerializedProperty cockpit = data.FindProperty("cockpitRenderers")
+            ?? throw new InvalidOperationException("Aircraft has no cockpitRenderers.");
+        UnityEngine.Object[] listed = Enumerable.Range(0, cockpit.arraySize)
+            .Select(index => cockpit.GetArrayElementAtIndex(index).objectReferenceValue).ToArray();
+        SetObjectArray(data, "cockpitRenderers", listed.Concat(twins).ToArray());
+        data.ApplyModifiedPropertiesWithoutUndo();
+        return "F-117 glass depth twins on layer 3: " + string.Join("; ", summary) + ".";
+    }
+
+    // A copy of the exterior glass material (same shader and keywords, so no new variant) that
+    // writes depth and no colour: Blend Zero One, ZWrite on, back faces culled, queue below the glass.
+    internal const string GlassDepthShaderName = "F117/CanopyGlassDepth";
+
+    // Depth only, no colour, drawn just before the glass by the cockpit overlay camera. It is our
+    // own shader, not URP/Lit: URP/Lit's material validation runs on every load and turns depth
+    // writing off for any transparent material, which would let the glass show through again.
+    private const string GlassDepthShaderSource =
+@"Shader ""F117/CanopyGlassDepth""
+{
+    SubShader
+    {
+        Tags { ""RenderPipeline"" = ""UniversalPipeline"" ""RenderType"" = ""Transparent"" ""Queue"" = ""Transparent-10"" ""IgnoreProjector"" = ""True"" }
+        Pass
+        {
+            Name ""GlassDepth""
+            Tags { ""LightMode"" = ""UniversalForward"" }
+            ZWrite On
+            ZTest LEqual
+            ColorMask 0
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma multi_compile_instancing
+            #include ""Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl""
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            Varyings Vert(Attributes input)
+            {
+                Varyings output = (Varyings)0;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+                output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                return output;
+            }
+
+            half4 Frag(Varyings input) : SV_Target
+            {
+                return 0;
+            }
+            ENDHLSL
+        }
+    }
+}
+";
+
+    private static Material CreateGlassDepthMaterial(Material glass, string materialsRoot)
+    {
+        string shaderPath = materialsRoot + "/F117_CanopyGlassDepth.shader";
+        File.WriteAllText(Path.GetFullPath(shaderPath), GlassDepthShaderSource.Replace("\r\n", "\n"));
+        AssetDatabase.ImportAsset(shaderPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+        Shader shader = AssetDatabase.LoadAssetAtPath<Shader>(shaderPath);
+        if (shader == null || shader.name != GlassDepthShaderName || ShaderUtil.ShaderHasError(shader) || !shader.isSupported)
+            throw new InvalidOperationException(GlassDepthShaderName + " did not compile.");
+
+        string path = materialsRoot + "/" + GlassDepthMaterialName + ".mat";
+        var material = new Material(shader) { name = GlassDepthMaterialName, renderQueue = GlassDepthRenderQueue };
+        AssetDatabase.CreateAsset(material, path);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+        material = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (!IsGlassDepthMaterial(material, glass))
+            throw new InvalidOperationException(GlassDepthMaterialName + " is not the depth-only material after import: shader " +
+                (material == null || material.shader == null ? "none" : material.shader.name) + ", queue " +
+                (material == null ? -1 : material.renderQueue) + " (glass " + glass.renderQueue + ").");
+        return material;
+    }
+
+    internal static bool IsGlassDepthMaterial(Material material, Material glass) =>
+        material != null && glass != null && material.shader != null && material.shader.name == GlassDepthShaderName &&
+        material.renderQueue == GlassDepthRenderQueue && material.renderQueue < glass.renderQueue;
+
+    // Opaque slots only: transparent submeshes (decals, gauge glass, HUD glass, HUD) must not write
+    // depth, or the canopy tint would vanish behind them. A part with no opaque slot at all (a lamp
+    // card with a blended game material) is solid as a whole and keeps every slot.
+    internal static int[] GlassDepthSlots(Renderer source, int subMeshCount) =>
+        Enumerable.Range(0, Math.Min(source.sharedMaterials.Length, subMeshCount))
+            .Where(slot => IsOpaqueMaterial(source.sharedMaterials[slot])).ToArray() is int[] opaque && opaque.Length > 0
+            ? opaque
+            : Enumerable.Range(0, Math.Min(source.sharedMaterials.Length, subMeshCount)).ToArray();
+
+    internal static bool IsOpaqueMaterial(Material material) =>
+        material != null && material.renderQueue <= (int)RenderQueue.GeometryLast &&
+        !material.IsKeywordEnabled("_SURFACE_TYPE_TRANSPARENT") &&
+        !(material.HasProperty("_Surface") && material.GetFloat("_Surface") > 0.5f);
+
+    // Shape only, for a twin that draws no colour: positions and the kept slots' triangles, one
+    // submesh per kept slot, and only the vertices those slots use (no normals, UVs or tangents).
+    private static Mesh DepthOnlyCopy(Mesh source, int[] slots, string name)
+    {
+        Vector3[] positions = source.vertices;
+        var remap = new Dictionary<int, int>();
+        var vertices = new List<Vector3>();
+        var submeshes = new List<int>[slots.Length];
+        for (int index = 0; index < slots.Length; index++)
+        {
+            int[] triangles = source.GetTriangles(slots[index]);
+            var mapped = new List<int>(triangles.Length);
+            foreach (int vertex in triangles)
+            {
+                if (!remap.TryGetValue(vertex, out int target))
+                {
+                    target = vertices.Count;
+                    remap.Add(vertex, target);
+                    vertices.Add(positions[vertex]);
+                }
+                mapped.Add(target);
+            }
+            submeshes[index] = mapped;
+        }
+        var mesh = new Mesh
+        {
+            name = name,
+            indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16
+        };
+        mesh.SetVertices(vertices);
+        mesh.subMeshCount = slots.Length;
+        for (int index = 0; index < slots.Length; index++)
+            mesh.SetTriangles(submeshes[index], index, false);
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    private static Renderer AddGlassDepthTwin(Renderer source, Material depthMaterial, string materialsRoot, out string excluded)
+    {
+        MeshFilter sourceFilter = source.GetComponent<MeshFilter>();
+        if (!(source is MeshRenderer) || sourceFilter == null || sourceFilter.sharedMesh == null)
+            throw new InvalidOperationException(source.name + " is not a mesh renderer with a mesh.");
+        if (source.transform.Cast<Transform>().Any(child => child.name == source.name + GlassDepthSuffix))
+            throw new InvalidOperationException(source.name + " already has a glass depth child.");
+        Mesh mesh = sourceFilter.sharedMesh;
+        int[] slots = GlassDepthSlots(source, mesh.subMeshCount);
+        excluded = string.Join(", ", Enumerable.Range(0, source.sharedMaterials.Length).Except(slots)
+            .Select(slot => slot + " " + (source.sharedMaterials[slot] == null ? "null" : source.sharedMaterials[slot].name)));
+        Mesh depthMesh = mesh;
+        if (slots.Length != mesh.subMeshCount)
+        {
+            depthMesh = DepthOnlyCopy(mesh, slots, source.name + GlassDepthSuffix + "_Mesh");
+            AssetDatabase.CreateAsset(depthMesh, materialsRoot + "/" + depthMesh.name + ".asset");
+        }
+
+        GameObject twin = new GameObject(source.name + GlassDepthSuffix) { layer = CockpitLayer };
+        twin.transform.SetParent(source.transform, false);
+        twin.AddComponent<MeshFilter>().sharedMesh = depthMesh;
+        MeshRenderer renderer = twin.AddComponent<MeshRenderer>();
+        renderer.sharedMaterials = Enumerable.Repeat(depthMaterial, depthMesh.subMeshCount).ToArray();
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        renderer.lightProbeUsage = LightProbeUsage.Off;
+        renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+        renderer.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+        renderer.enabled = true;
+        return renderer;
     }
 }
