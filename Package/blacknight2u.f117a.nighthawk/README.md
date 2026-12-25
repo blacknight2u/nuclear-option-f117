@@ -7,11 +7,11 @@ built-in laser designator to work your target.
 
 ## Requirements
 
-- Nuclear Option 0.35.2
+- Nuclear Option 0.35.4
 - BepInEx 5
-- Blueprinter 2.2.1
-- Optional: [Aryx Weaponry Pack 1.1.1](https://github.com/Aryx3D/AryxWeaponryPack/releases/tag/1.1.1)
-  for 10 more presets
+- Blueprinter 2.2.2
+- Optional: [Aryx Weaponry Pack 1.1.4](https://github.com/Aryx3D/AryxWeaponryPack/releases/tag/1.1.4)
+  for 11 more presets
 
 ## Install
 
@@ -39,22 +39,22 @@ separately.
 
 The radar jammer has its own internal slot and is fitted by default. Set it to
 Empty and either bay can be swapped for **Left** or **Right Weapon Bay
-Extended**, which carries more of one weapon, such as 8× AGM-48, 6× PAB-125 or
-4× PAB-250. An extended bay replaces only its own side, so the other bay can
-still carry a different weapon. AI-flown F-117s keep the jammer and the normal
+Extended**. An extended bay takes every bay weapon and carries more of most,
+such as 8× AGM-48, 6× PAB-125 or 4× PAB-250. It replaces only its own side, so
+the other bay can still carry a different weapon. AI-flown F-117s keep the jammer and the normal
 bays.
 
 Weapons lower clear of the bays after the doors open.
 
 ### With Aryx Weaponry Pack
 
-Aryx Weaponry Pack 1.1.1, installed separately, adds **10 more presets**:
+Aryx Weaponry Pack 1.1.4, installed separately, adds **11 more presets**:
 
 | Role | Full-aircraft payload |
 | --- | --- |
 | Stealth strike | 2 PGM-400LR stealth glide bombs |
 | Anti-armor | 8 or 12 AGM-27 Pyre missiles |
-| Laser strike | 4 AGR-37 Jester laser-guided rockets |
+| Laser strike | 4 AGR-37 Jester laser-guided rockets, or 6 in the extended bays |
 | Standoff strike | 8 AGM-76 Atlatl cruise missiles |
 | Air defense | 6 MRM-S4 Broadsword or 4 IRM-S5 Gladius missiles |
 | Mixed strike | 1 PGM-400LR + 6 Pyre |

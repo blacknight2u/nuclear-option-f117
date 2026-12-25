@@ -91,7 +91,7 @@ namespace Blacknight2u.F117Nighthawk
                 }
                 available.Add(candidate.Key, mount);
                 Supported.Add(mount);
-                // Normal bays only: the extended bays list just the larger racks.
+                // Added to the normal bays here; F117BayCapacity then offers them in the extended bays too.
                 foreach (int index in new[] { left, right })
                     if (!sets[index].weaponOptions.Contains(mount))
                         sets[index].weaponOptions.Add(mount);

@@ -103,7 +103,7 @@ Generated prefabs, bundles, inventories and reports go to the builder's
 
 ## Runtime patches
 
-The plugin applies 21 Harmony patches. Each acts only on the F-117 or its own
+The plugin applies 23 Harmony patches. Each acts only on the F-117 or its own
 stations; other aircraft are unchanged.
 
 - `Aircraft.Awake`, `Aircraft.SpawnedInPosition`, `Aircraft.SetComplexPhysics`,
@@ -127,12 +127,17 @@ stations; other aircraft are unchanged.
   budget and warhead limits still apply.
 - `Blueprinter.PatchRunner.ApplyAllOps`: registers those mounts and the ARAD-45
   missile so loadouts sync over the network, adds the optional Aryx presets,
-  and sets default and preset fuel to 25%.
+  offers every bay weapon in the extended bays, and sets default and preset
+  fuel to 25%.
 - `Aircraft.SetupLocalPlayerAndUI`, `CameraCockpitState.EnterState`: refresh the
   cockpit camera on spawn and clear crash offsets when the camera is reused for
   a new aircraft.
 - `AircraftSelectionMenu.UpdateReadouts`: shows the F-117's radar cross-section
   to four decimal places.
+- `CountermeasureIndicator.Refresh`, `PhysicalCounterMeasureIndicator.Refresh`:
+  show the chaff on the HUD as CHAFF with the rounds left. The game's panels
+  label every countermeasure that is not a flare JAMMER, with the battery
+  charge in percent.
 - `FactionHQ.OnMissionLoad`, `Factory.Produce`: give each faction at least one
   F-117 at mission start and add one whenever its factory delivers a KR-67 or
   EW-25. Skipped when
@@ -172,7 +177,9 @@ README.md
 ```
 
 Every release ships an aircraft file built by the Unity builder together with
-the plugin of the same version; install both from the same release.
+the plugin; install both from the same release. A plugin-only release ships the
+previous aircraft file unchanged, so the file keeps its own version: 0.9.1
+carries the 0.9.0 aircraft file.
 
 Before packaging, synchronize the version across `Plugin/Plugin.cs`,
 `Plugin/F117Nighthawk.csproj`, the Blueprinter definition, and `meta.json`.

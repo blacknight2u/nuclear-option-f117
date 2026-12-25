@@ -39,6 +39,45 @@ namespace Blacknight2u.F117Nighthawk
             return blocked;
         }
 
+        // The extended bays use their bay's own socket, doors and diagram slot, so every weapon
+        // the bay takes also fits there. The aircraft file lists only the larger racks on them;
+        // this adds the rest of the bay's weapons (stock and optional Aryx) after those, so with
+        // the jammer out either side can carry any bay weapon. Runs after AryxWeaponIntegration.
+        internal static void OfferBayWeaponsInExtendedBays()
+        {
+            if (Encyclopedia.Lookup == null ||
+                !Encyclopedia.Lookup.TryGetValue(Plugin.AircraftKey, out UnitDefinition unit) ||
+                !(unit is AircraftDefinition definition) || definition.unitPrefab == null)
+                return;
+            HardpointSet[] sets = definition.unitPrefab.GetComponent<Aircraft>()?.weaponManager?.hardpointSets;
+            if (sets == null)
+                return;
+            int added = 0;
+            added += CopyWeapons(sets, "Left Weapon Bay", LeftExtendedStationName);
+            added += CopyWeapons(sets, "Right Weapon Bay", RightExtendedStationName);
+            if (added > 0)
+                Plugin.Log.LogInfo("F-117 extended bays now also take the " + added / 2 +
+                    " bay weapons that have no larger rack.");
+        }
+
+        private static int CopyWeapons(HardpointSet[] sets, string bayName, string extendedName)
+        {
+            HardpointSet bay = System.Array.Find(sets, set => set != null && set.name == bayName);
+            HardpointSet extended = System.Array.Find(sets, set => set != null && set.name == extendedName);
+            if (!Plugin.IsF117InternalWeaponSet(bay) || !Plugin.IsF117InternalWeaponSet(extended) ||
+                bay.weaponOptions == null || extended.weaponOptions == null)
+                return 0;
+            int added = 0;
+            foreach (WeaponMount mount in bay.weaponOptions)
+            {
+                if (mount == null || extended.weaponOptions.Contains(mount))
+                    continue;
+                extended.weaponOptions.Add(mount);
+                added++;
+            }
+            return added;
+        }
+
         internal static int ClearBlockedStations(HardpointSet[] sets, Loadout loadout)
         {
             bool[] blocked = BlockedStations(sets, loadout);

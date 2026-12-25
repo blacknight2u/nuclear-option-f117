@@ -16,17 +16,17 @@
   ],
   "artifact": {
     "fileName": "F117Nighthawk.dll",
-    "version": "0.9.0",
+    "version": "0.9.1",
     "category": "release",
     "type": "plugin",
-    "gameVersion": "0.35.2",
+    "gameVersion": "0.35.4",
     "downloadUrl": "",
-    "hash": "sha256:bc488cb203315d209974ecd6c23de4615e0fd4f8ab7330f1645114fe869db4ac",
+    "hash": "sha256:444f8b3f66b05807b1662652a888c285b89068bb2010ce234c4e15b26fbe52fd",
     "extends": null,
     "dependencies": [
       {
         "id": "com.nikkorap.blueprinter",
-        "version": "2.2.1"
+        "version": "2.2.2"
       }
     ],
     "incompatibilities": []

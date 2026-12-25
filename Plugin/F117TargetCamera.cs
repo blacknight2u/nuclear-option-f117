@@ -11,9 +11,10 @@ namespace Blacknight2u.F117Nighthawk
     // The F-117 shows the target and landing camera over its whole centre display (785 x 450
     // canvas units, about 1570 x 900 texels). The stock camera draws into TargetWindowRender,
     // 360 x 240, which is soft at that size. For the local player's F-117 only, the camera pair
-    // that TargetCam.Initialize made for this aircraft draws into the aircraft's own 1080 x 720
-    // texture instead, and the two pictures of its cockpit screen show it. The stock texture, the
-    // camera prefab and every other aircraft are left as they are.
+    // that TargetCam.Initialize made for this aircraft draws into the aircraft's own texture of
+    // up to 1080 x 720 instead (fitted inside the game window, see F117PictureFit), and the two
+    // pictures of its cockpit screen show it. The stock texture, the camera prefab and every
+    // other aircraft are left as they are.
     //
     // The overlay (TargetScreenUI, LandingScreenUI) is drawn three times larger so its symbols keep
     // their stock size on the picture. The game places the target boxes, the gun crosshair and the
@@ -22,8 +23,8 @@ namespace Blacknight2u.F117Nighthawk
     [DisallowMultipleComponent]
     internal sealed class F117TargetCameraTexture : MonoBehaviour
     {
-        internal const int Width = 1080;
-        internal const int Height = 720;
+        private const int MaxWidth = 1080;
+        private const int MaxHeight = 720;
 
         internal static F117TargetCameraTexture Active;
 
@@ -98,8 +99,10 @@ namespace Blacknight2u.F117Nighthawk
                 stock = camera.targetTexture;
                 // Stock colour format, sRGB and depth; only size, MSAA and mips change.
                 RenderTextureDescriptor descriptor = stock.descriptor;
-                descriptor.width = Width;
-                descriptor.height = Height;
+                // 3:2 like the stock picture, no larger than the game window.
+                float scale = F117PictureFit.Scale(MaxWidth, MaxHeight, stock.width);
+                descriptor.width = Mathf.FloorToInt(MaxWidth * scale / 3f) * 3;
+                descriptor.height = descriptor.width / 3 * 2;
                 descriptor.msaaSamples = 2;
                 descriptor.useMipMap = false;
                 descriptor.autoGenerateMips = false;
@@ -111,7 +114,7 @@ namespace Blacknight2u.F117Nighthawk
                     wrapMode = TextureWrapMode.Clamp
                 };
                 texture.Create();
-                PixelScale = (float)Width / stock.width;
+                PixelScale = (float)texture.width / stock.width;
             }
 
             Camera = camera;
@@ -145,7 +148,7 @@ namespace Blacknight2u.F117Nighthawk
                          FindObjectsInactive.Include, FindObjectsSortMode.None))
                 shown += ShowOnPanel(panel);
             Active = this;
-            Plugin.Log.LogInfo("F-117 target camera draws at " + Width + " x " + Height + " (stock " +
+            Plugin.Log.LogInfo("F-117 target camera draws at " + texture.width + " x " + texture.height + " (stock " +
                 stock.width + " x " + stock.height + "): " + retargeted + " camera(s), " + shown +
                 " picture(s).");
         }
@@ -231,6 +234,7 @@ namespace Blacknight2u.F117Nighthawk
         [HarmonyPostfix]
         private static void Postfix(TacScreen __instance, Aircraft aircraft)
         {
+            F117CockpitScreenFit.Fit(__instance, aircraft);
             F117TargetCameraTexture.Attach(__instance, aircraft);
         }
     }

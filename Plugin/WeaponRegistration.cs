@@ -22,6 +22,7 @@ namespace Blacknight2u.F117Nighthawk
                 Plugin.Log.LogError("F-117 stock-disabled weapon registration failed after " +
                     "Blueprinter loading. ARAD-45 loadouts may not serialize safely.");
             AryxWeaponIntegration.Register();
+            F117BayCapacity.OfferBayWeaponsInExtendedBays();
         }
     }
 }
