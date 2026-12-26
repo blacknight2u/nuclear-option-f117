@@ -35,7 +35,7 @@ public static class F117Builder
     private const string AircraftKey = "blacknight2u_F117A_Nighthawk";
     private const string AircraftName = F117Blueprinter.DisplayName;
     // The bundle's mod version; the plugin ships the same version.
-    private const string Version = "0.9.0";
+    private const string Version = "0.9.1";
     internal const float DefaultFuelRatio = 0.25f;
 
     // The stock engine-fire lamps on the damage diagram.
